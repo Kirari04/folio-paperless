@@ -50,6 +50,14 @@ import {
   sortLibraryDocuments,
 } from '@/lib/library-filters';
 import {
+  librarySearchFailureKey,
+  librarySearchRefusal,
+  presentLibraryResults,
+  type LibraryResultBanner,
+  type LibraryResultSource,
+  type LibrarySearchRefusal,
+} from '@/lib/library-search-policy';
+import {
   buildBulkCandidates,
   executeBulkDocumentOperation,
   selectShownDocuments,
@@ -170,6 +178,7 @@ const DocumentsScreen = memo(function DocumentsScreen({
   const [remoteResult, setRemoteResult] = useState<{
     documents: DocumentItem[];
     signature: string;
+    source: LibraryResultSource;
   } | null>(null);
   const [remoteState, setRemoteState] = useState<{
     message?: string;
@@ -205,6 +214,7 @@ const DocumentsScreen = memo(function DocumentsScreen({
   const [choiceRequest, setChoiceRequest] = useState<BulkActionRequest | null>(null);
   const [savedViewEditor, setSavedViewEditor] = useState<{ mode: 'create'; initialName: string } | null>(null);
   const remoteRequestId = useRef(0);
+  const lastSearchFailureKey = useRef<string | null>(null);
   const bulkRunActive = useRef(false);
   const prewarmedFirstDocumentId = useRef<string | null>(null);
   const activeProfileId = activeProfile?.id ?? credentials?.profileId ?? null;
@@ -290,35 +300,76 @@ const DocumentsScreen = memo(function DocumentsScreen({
       })
         .then((result) => {
           if (remoteRequestId.current !== requestId) return;
-          setRemoteResult({ documents: result.documents, signature: requestSignature });
+          setRemoteResult({
+            documents: result.documents,
+            signature: requestSignature,
+            source: result.source,
+          });
           setRemoteState({ phase: 'ready', signature: requestSignature });
+          lastSearchFailureKey.current = null;
         })
         .catch((error) => {
           if (remoteRequestId.current !== requestId) return;
+          // A refusal invalidates whatever this request answered before,
+          // including a cached saved-view snapshot: its rows and permissions
+          // can no longer be trusted or acted on.
+          setRemoteResult((current) => current?.signature === requestSignature ? null : current);
+          const refusal = librarySearchRefusal(error);
           setRemoteState({
-            message: presentRuntimeError(error, t('library.refreshFilteredError')),
+            message: refusal
+              ? t(SEARCH_REFUSAL_COPY[refusal])
+              : presentRuntimeError(error, t('library.refreshFilteredError')),
             phase: 'error',
             signature: requestSignature,
           });
-          void hapticFeedback('error');
+          const failureKey = librarySearchFailureKey(error);
+          if (lastSearchFailureKey.current !== failureKey) {
+            lastSearchFailureKey.current = failureKey;
+            void hapticFeedback('error');
+          }
         });
     }, deferredQuery.trim() ? 320 : 30);
     return () => clearTimeout(timer);
   }, [activeSavedView, deferredQuery, extraRules, filters, presetRefined, queryRuleType, remoteRequired, requestSignature, retryKey, searchLibrary, t]);
 
-  const remoteDocuments = remoteRequired && remoteResult?.signature === requestSignature
-    ? remoteResult.documents
+  const currentRemoteResult = remoteRequired && remoteResult?.signature === requestSignature
+    ? remoteResult
     : null;
+  const remoteDocuments = currentRemoteResult?.documents ?? null;
   const remoteLoading = remoteRequired && remoteState?.signature === requestSignature
     && remoteState.phase === 'loading';
   const remoteError = remoteRequired && remoteState?.signature === requestSignature
     && remoteState.phase === 'error'
     ? remoteState.message || t('library.refreshFilteredError')
     : null;
-  const filteredDocuments = useMemo(
-    () => sortLibraryDocuments(remoteDocuments ?? localDocuments, sortOrder),
-    [localDocuments, remoteDocuments, sortOrder],
-  );
+  const resultPresentation = presentLibraryResults({
+    remoteRequired,
+    remote: currentRemoteResult,
+    failed: !!remoteError,
+    hasOpaqueRules: extraRules.length > 0,
+  });
+  const resultBanner = resultPresentation.banner;
+  const resultBannerCopy: Record<LibraryResultBanner, { title: TranslationKey; copy?: TranslationKey }> = {
+    'local-matches': { title: 'library.localMatches', copy: 'library.localMatchesCopy' },
+    'cached-view': {
+      title: online === false ? 'library.savedViewCached' : 'library.savedViewSnapshot',
+      copy: 'library.savedViewCachedCopy',
+    },
+    unavailable: { title: 'library.resultsUnavailable' },
+  };
+  const bannerCopy = resultBanner ? resultBannerCopy[resultBanner] : null;
+  // A cached answer without a rejected request means the transport fell back
+  // because Paperless timed out, was busy, failed, or could not be reached.
+  const resultBannerDetail = remoteError
+    ?? (resultBanner && online !== false ? t('library.liveResultsUnavailable') : null);
+  const resultsLoading = remoteLoading || resultPresentation.rendered === 'loading';
+  const filteredDocuments = useMemo(() => {
+    if (resultPresentation.rendered === 'local') return sortLibraryDocuments(localDocuments, sortOrder);
+    if (resultPresentation.rendered === 'remote' && remoteDocuments) {
+      return sortLibraryDocuments(remoteDocuments, sortOrder);
+    }
+    return [];
+  }, [localDocuments, remoteDocuments, resultPresentation.rendered, sortOrder]);
   const allKnownDocuments = useMemo(() => {
     const items = new Map(documents.map((document) => [document.id, document]));
     for (const document of remoteDocuments ?? []) items.set(document.id, document);
@@ -332,7 +383,7 @@ const DocumentsScreen = memo(function DocumentsScreen({
     () => selectBulkEligible(buildBulkCandidates(allKnownDocuments, selectedIds)).eligible,
     [allKnownDocuments, selectedIds],
   );
-  const searchPending = query !== deferredQuery || remoteLoading;
+  const searchPending = query !== deferredQuery || resultsLoading;
 
   const exitSelection = useCallback(() => {
     setSelectionActive(false);
@@ -1077,29 +1128,34 @@ const DocumentsScreen = memo(function DocumentsScreen({
         </View>
       )}
 
-      {!!activeSavedView && !!extraRules.length && online === false && !!remoteDocuments && (
-        <View accessibilityLiveRegion="polite" style={styles.unsupportedRules}>
-          <Text style={styles.unsupportedRulesTitle}>{t('library.savedViewCached')}</Text>
-          <Text style={styles.unsupportedRulesCopy}>{t('library.savedViewCachedCopy')}</Text>
-        </View>
-      )}
-
-      {!!remoteError && (
-        <View accessibilityLiveRegion="polite" style={styles.errorBanner}>
+      {!!bannerCopy && (
+        <View
+          accessibilityLiveRegion="polite"
+          accessibilityRole={remoteError ? 'alert' : 'summary'}
+          style={[styles.errorBanner, !remoteError && styles.noticeBanner]}>
           <View style={styles.errorCopy}>
-            <Text style={styles.errorTitle}>{t('library.localMatches')}</Text>
-            <Text numberOfLines={2} style={styles.errorText}>{remoteError}</Text>
+            <Text accessibilityRole="header" style={styles.errorTitle}>
+              {t(bannerCopy.title)}
+            </Text>
+            {!!resultBannerDetail && <Text style={styles.errorText}>{resultBannerDetail}</Text>}
+            {!!bannerCopy.copy && <Text style={styles.errorText}>{t(bannerCopy.copy)}</Text>}
           </View>
-          <Pressable onPress={() => setRetryKey((current) => current + 1)} style={styles.retryButton}>
-            <RotateCcw color={palette.ink} size={15} />
-            <Text style={styles.retryText}>{t('library.retry')}</Text>
-          </Pressable>
+          {online !== false && (
+            <Pressable
+              accessibilityHint={t('library.retrySearchHint')}
+              haptic="light"
+              onPress={() => setRetryKey((current) => current + 1)}
+              style={styles.retryButton}>
+              <RotateCcw color={palette.ink} size={15} />
+              <Text style={styles.retryText}>{t('library.retry')}</Text>
+            </Pressable>
+          )}
         </View>
       )}
 
       <View style={styles.resultHeader}>
         <Text accessibilityLiveRegion="polite" style={styles.resultCount}>
-          {remoteLoading
+          {resultsLoading
             ? t('library.shownSearching', { shown: formatNumber(filteredDocuments.length) })
             : narrowed
               ? t(totalDocuments === 1 ? 'library.countOfOne' : 'library.countOfMany', {
@@ -1163,7 +1219,13 @@ const DocumentsScreen = memo(function DocumentsScreen({
                 keyboardDismissMode="on-drag"
                 keyboardShouldPersistTaps="handled"
                 keyExtractor={documentKey}
-                ListEmptyComponent={
+                ListEmptyComponent={resultPresentation.rendered === 'loading' ? (
+                  <View accessibilityLiveRegion="polite" style={styles.empty}>
+                    <ActivityIndicator color={palette.accentInk} />
+                    <Text style={styles.emptyTitle}>{t('library.viewLoading')}</Text>
+                    <Text style={styles.emptyCopy}>{t('library.viewLoadingCopy')}</Text>
+                  </View>
+                ) : (
                   <View style={styles.empty}>
                     <View style={styles.emptyIcon}>
                       {narrowed
@@ -1171,14 +1233,18 @@ const DocumentsScreen = memo(function DocumentsScreen({
                         : <Search color={palette.accentInk} size={26} />}
                     </View>
                     <Text style={styles.emptyTitle}>
-                      {narrowed ? t('library.noMatch') : t('library.empty')}
+                      {resultPresentation.rendered === 'none'
+                        ? t('library.viewNeedsServer')
+                        : narrowed ? t('library.noMatch') : t('library.empty')}
                     </Text>
                     <Text style={styles.emptyCopy}>
-                      {narrowed
-                        ? t('library.noMatchCopy')
-                        : t('library.emptyCopy')}
+                      {resultPresentation.rendered === 'none'
+                        ? t('library.viewNeedsServerCopy')
+                        : narrowed
+                          ? t('library.noMatchCopy')
+                          : t('library.emptyCopy')}
                     </Text>
-                    {narrowed && (
+                    {narrowed && resultPresentation.rendered !== 'none' && (
                       <View style={styles.emptyActions}>
                         <Pressable onPress={openFilters} style={styles.emptyPrimary}>
                           <Filter color={palette.accentInk} size={16} />
@@ -1190,7 +1256,7 @@ const DocumentsScreen = memo(function DocumentsScreen({
                       </View>
                     )}
                   </View>
-                }
+                )}
                 ListHeaderComponent={listHeader}
                 maintainVisibleContentPosition={{ disabled: true }}
                 numColumns={2}
@@ -1623,6 +1689,12 @@ const LibraryDocument = memo(function LibraryDocument({
   );
 });
 
+const SEARCH_REFUSAL_COPY: Record<LibrarySearchRefusal, TranslationKey> = {
+  authentication: 'library.searchRefusedAuthentication',
+  permission: 'library.searchRefusedPermission',
+  version: 'library.searchRefusedVersion',
+};
+
 const styles = createThemedStyleSheet({
   librarySurfaces: {
     flex: 1,
@@ -1900,6 +1972,7 @@ const styles = createThemedStyleSheet({
   errorBanner: {
     minHeight: 72,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 12,
     marginTop: 15,
@@ -1907,8 +1980,15 @@ const styles = createThemedStyleSheet({
     borderRadius: radii.md,
     backgroundColor: palette.dangerSurface,
   },
+  noticeBanner: {
+    backgroundColor: palette.paperStrong,
+    borderWidth: 1,
+    borderColor: palette.line,
+  },
   errorCopy: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 180,
     minWidth: 0,
   },
   errorTitle: {

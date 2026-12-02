@@ -1,127 +1,118 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-import { canServeCachedLibraryResults } from '../src/lib/library-search-policy.ts';
+import {
+  canServeCachedLibraryResults,
+  librarySearchFailureKey,
+  librarySearchRefusal,
+  presentLibraryResults,
+} from '../src/lib/library-search-policy.ts';
 
-const appContextSource = await readFile(
-  new URL('../src/context/app-context.tsx', import.meta.url),
-  'utf8',
-);
-const documentsSource = await readFile(
-  new URL('../src/app/documents.tsx', import.meta.url),
-  'utf8',
-);
+// Transport-produced errors are covered end to end in
+// library-search-transport.test.mjs; these pin the decision itself.
 
-function apiError(message, status) {
-  const error = new Error(message);
-  error.name = 'PaperlessApiError';
-  error.status = status;
-  return error;
-}
+test('only transient failures may be answered from the cache', () => {
+  assert.equal(canServeCachedLibraryResults({ status: 401 }), false);
+  assert.equal(canServeCachedLibraryResults({ status: 408 }), true);
+  assert.equal(canServeCachedLibraryResults({ status: 429 }), true);
+  assert.equal(canServeCachedLibraryResults({ status: 503 }), true);
+  assert.equal(canServeCachedLibraryResults({ code: 'network' }), true);
+  assert.equal(canServeCachedLibraryResults({ code: 'timeout' }), true);
+});
 
-// Mirrors the remote branch of searchLibrary. The shipped guard is pinned to
-// this behavior by the source assertions at the end of this file.
-async function searchWithCacheFallback(remote, cached) {
-  try {
-    return await remote();
-  } catch (error) {
-    if (!canServeCachedLibraryResults(error)) throw error;
+test('the HTTP status decides even when a transport code is also present', () => {
+  assert.equal(canServeCachedLibraryResults({ status: 403, code: 'network' }), false);
+});
+
+test('message text alone never grants the cached fallback', () => {
+  for (const message of ['Network request failed', 'The request timed out.', 'AbortError', 'connection reset']) {
+    assert.equal(canServeCachedLibraryResults(new Error(message)), false, message);
   }
-  return cached;
-}
-
-test('a rejected API token fails the filtered search instead of returning the cache', async () => {
-  await assert.rejects(
-    searchWithCacheFallback(
-      () => Promise.reject(apiError(
-        'The API token was rejected. Create a new token in your Paperless profile.',
-        401,
-      )),
-      ['cached document'],
-    ),
-    /The API token was rejected/,
-  );
+  assert.equal(canServeCachedLibraryResults(Object.assign(new Error('x'), { name: 'AbortError' })), false);
+  assert.equal(canServeCachedLibraryResults(null), false);
+  assert.equal(canServeCachedLibraryResults(undefined), false);
 });
 
-test('removed permissions and refused API versions fail the filtered search', async () => {
-  await assert.rejects(
-    searchWithCacheFallback(
-      () => Promise.reject(apiError(
-        'This Paperless account does not have permission to perform that action.',
-        403,
-      )),
-      ['cached document'],
-    ),
-    /does not have permission/,
-  );
-  await assert.rejects(
-    searchWithCacheFallback(
-      () => Promise.reject(apiError('This Paperless server does not support API version 10.', 406)),
-      ['cached document'],
-    ),
-    /does not support API version 10/,
-  );
-});
+const base = { remoteRequired: true, remote: null, failed: false, hasOpaqueRules: false };
 
-test('an unclassified failure fails the filtered search rather than serving the cache', async () => {
-  await assert.rejects(
-    searchWithCacheFallback(
-      () => Promise.reject(new Error('Paperless returned an invalid tag.')),
-      ['cached document'],
-    ),
-    /Paperless returned an invalid tag/,
-  );
-});
-
-test('a network failure still falls back to the synchronized cache', async () => {
+test('an unfiltered library renders local documents without a banner', () => {
   assert.deepEqual(
-    await searchWithCacheFallback(
-      () => Promise.reject(new TypeError('Network request failed')),
-      ['cached document'],
-    ),
-    ['cached document'],
+    presentLibraryResults({ ...base, remoteRequired: false, failed: true }),
+    { rendered: 'local', banner: null },
   );
 });
 
-test('server, rate-limit, and timeout failures still fall back to the cache', async () => {
-  for (const error of [
-    apiError('The Paperless server encountered an error. Try again in a moment.', 503),
-    apiError('Paperless is receiving too many requests. Wait a moment and try again.', 429),
-    new Error('The request timed out.'),
-  ]) {
-    assert.deepEqual(
-      await searchWithCacheFallback(() => Promise.reject(error), ['cached document']),
-      ['cached document'],
-      `${error.message} must keep the cached fallback`,
-    );
+test('a live server answer renders without a banner', () => {
+  assert.deepEqual(
+    presentLibraryResults({ ...base, remote: { source: 'server' } }),
+    { rendered: 'remote', banner: null },
+  );
+});
+
+test('a refusal never keeps earlier server rows, even if the caller still passes them', () => {
+  assert.deepEqual(
+    presentLibraryResults({ ...base, remote: { source: 'server' }, failed: true }),
+    { rendered: 'local', banner: 'local-matches' },
+  );
+  assert.deepEqual(
+    presentLibraryResults({ ...base, hasOpaqueRules: true, remote: { source: 'cache' }, failed: true }),
+    { rendered: 'none', banner: 'unavailable' },
+  );
+});
+
+test('a cache fallback is labeled as local matches even though the request resolved', () => {
+  assert.deepEqual(
+    presentLibraryResults({ ...base, remote: { source: 'cache' } }),
+    { rendered: 'remote', banner: 'local-matches' },
+  );
+});
+
+test('a saved-view snapshot is labeled as the last server evaluation', () => {
+  assert.deepEqual(
+    presentLibraryResults({ ...base, hasOpaqueRules: true, remote: { source: 'cache' } }),
+    { rendered: 'remote', banner: 'cached-view' },
+  );
+});
+
+test('a rejected search without an earlier answer falls back to labeled local matches', () => {
+  assert.deepEqual(
+    presentLibraryResults({ ...base, failed: true }),
+    { rendered: 'local', banner: 'local-matches' },
+  );
+});
+
+test('opaque saved-view rules never render local matches that ignore them', () => {
+  assert.deepEqual(
+    presentLibraryResults({ ...base, hasOpaqueRules: true, failed: true }),
+    { rendered: 'none', banner: 'unavailable' },
+  );
+});
+
+test('a pending request keeps the local list and shows no banner yet', () => {
+  assert.deepEqual(presentLibraryResults(base), { rendered: 'local', banner: null });
+});
+
+test('a pending opaque saved view shows a loading state instead of local guesses', () => {
+  assert.deepEqual(
+    presentLibraryResults({ ...base, hasOpaqueRules: true }),
+    { rendered: 'loading', banner: null },
+  );
+});
+
+test('only 401, 403, and 406 get dedicated refusal guidance', () => {
+  assert.equal(librarySearchRefusal({ status: 401 }), 'authentication');
+  assert.equal(librarySearchRefusal({ status: 403 }), 'permission');
+  assert.equal(librarySearchRefusal({ status: 406 }), 'version');
+  for (const error of [{ status: 404 }, { status: 500 }, { code: 'network' }, new Error('401'), null]) {
+    assert.equal(librarySearchRefusal(error), null);
   }
 });
 
-test('the cache fallback classifies failures with the shared task typology', () => {
-  assert.equal(canServeCachedLibraryResults(apiError('Unauthorized', 401)), false);
-  assert.equal(canServeCachedLibraryResults(apiError('Forbidden', 403)), false);
-  assert.equal(canServeCachedLibraryResults(apiError('Not acceptable', 406)), false);
-  assert.equal(canServeCachedLibraryResults(apiError('Gone', 404)), false);
-  assert.equal(canServeCachedLibraryResults(apiError('Too many requests', 429)), true);
-  assert.equal(canServeCachedLibraryResults(apiError('Bad gateway', 502)), true);
-  assert.equal(canServeCachedLibraryResults(new Error('connection reset')), true);
-  assert.equal(canServeCachedLibraryResults(new Error('AbortError')), true);
-});
-
-test('searchLibrary only keeps the cached fallback for transient failures', () => {
-  assert.match(
-    appContextSource,
-    /} catch \(error\) \{\n\s+\/\/ Continue with cached metadata for transient network\/server errors\./,
+test('the same refusal yields the same failure key across attempts', () => {
+  assert.equal(
+    librarySearchFailureKey(Object.assign(new Error('Invalid token.'), { status: 401 })),
+    librarySearchFailureKey(Object.assign(new Error('Token expired.'), { status: 401 })),
   );
-  assert.match(appContextSource, /if \(!canServeCachedLibraryResults\(error\)\) throw error;/);
-  assert.match(
-    appContextSource,
-    /import \{ canServeCachedLibraryResults \} from '@\/lib\/library-search-policy';/,
-  );
-});
-
-test('the library screen presents a rejected filtered search as an error', () => {
-  assert.match(documentsSource, /void searchLibrary\(\{[\s\S]*?\}\)\n[\s\S]*?\.catch\(\(error\) => \{/);
-  assert.match(documentsSource, /message: presentRuntimeError\(error, t\('library\.refreshFilteredError'\)\)/);
+  assert.notEqual(librarySearchFailureKey({ status: 401 }), librarySearchFailureKey({ status: 403 }));
+  assert.equal(librarySearchFailureKey({ code: 'network' }), 'code:network');
 });

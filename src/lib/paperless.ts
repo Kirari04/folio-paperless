@@ -206,11 +206,37 @@ export class PaperlessApiError extends Error {
   duplicateDocumentIds?: number[];
   code?: PersistentTaskErrorCode;
 
-  constructor(message: string, status?: number) {
+  constructor(message: string, status?: number, code?: PersistentTaskErrorCode) {
     super(message);
     this.name = 'PaperlessApiError';
     this.status = status;
+    if (code) this.code = code;
   }
+}
+
+function paperlessTimeoutError() {
+  return new PaperlessApiError(
+    'The Paperless server took too long to respond. Try again.',
+    undefined,
+    'timeout',
+  );
+}
+
+function paperlessUnreachableError() {
+  return new PaperlessApiError(
+    Platform.OS === 'ios'
+      ? 'Could not reach this Paperless server. Check local-network permission and use HTTPS with a certificate trusted by this device.'
+      : 'Could not reach this Paperless server. Check the address, network, and HTTPS certificate.',
+    undefined,
+    'network',
+  );
+}
+
+function paperlessRequestCanceledError() {
+  // An explicit caller cancellation is not a server failure. It keeps the
+  // conventional AbortError name so callers can ignore it like any other
+  // canceled fetch instead of presenting it as a timeout.
+  return Object.assign(new Error('The Paperless request was canceled.'), { name: 'AbortError' });
 }
 
 export function normalizeServerUrl(value: string) {
@@ -544,6 +570,12 @@ function paperlessNativeMtlsError(error: NativeMtlsCapabilityError) {
       return new PaperlessApiError(
         'The certificate-aware request failed. Check the client identity and server TLS configuration.',
       );
+    // The native transport reports these only for failures before any TLS
+    // exchange, so they carry the same transient codes as a fetch failure.
+    case 'client-identity-request-unreachable':
+      return paperlessUnreachableError();
+    case 'client-identity-request-timed-out':
+      return paperlessTimeoutError();
   }
 }
 
@@ -667,7 +699,11 @@ export async function requestPaperlessRawResponse(
   const abort = () => controller.abort();
   if (init.signal?.aborted) controller.abort();
   else init.signal?.addEventListener('abort', abort, { once: true });
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, REQUEST_TIMEOUT_MS);
   const url = configuredPaperlessRequestUrl(credentials, path);
 
   try {
@@ -719,17 +755,17 @@ export async function requestPaperlessRawResponse(
     });
   } catch (error) {
     if (error instanceof PaperlessApiError) throw error;
-    if (error instanceof Error && error.name === 'AbortError') {
-      throw new PaperlessApiError('The Paperless server took too long to respond. Try again.');
-    }
+    // Decide from which side aborted, not from how the transport surfaced it:
+    // fetch rejects with AbortError, while the native mutual-TLS transport
+    // reports its cancellation as client-identity-request-canceled.
+    if (timedOut) throw paperlessTimeoutError();
+    if (init.signal?.aborted) throw paperlessRequestCanceledError();
     if (error instanceof NativeMtlsCapabilityError) {
+      // Identity, origin, and TLS refusals stay specific and carry no
+      // transient code: retrying or answering from cache cannot fix them.
       throw paperlessNativeMtlsError(error);
     }
-    throw new PaperlessApiError(
-      Platform.OS === 'ios'
-        ? 'Could not reach this Paperless server. Check local-network permission and use HTTPS with a certificate trusted by this device.'
-        : 'Could not reach this Paperless server. Check the address, network, and HTTPS certificate.',
-    );
+    throw paperlessUnreachableError();
   } finally {
     clearTimeout(timeout);
     init.signal?.removeEventListener('abort', abort);
