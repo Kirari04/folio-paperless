@@ -25,7 +25,7 @@ import {
   canApplyConnectionLinkDirectly,
   isProfileAuthKindAvailable,
   reduceConnectionLinkIntake,
-  shouldConcealProfileSheet,
+  profileSheetPresentation,
 } from '../src/lib/auth/connection-link-intake.ts';
 import { en, de, fr } from '../src/i18n/catalogs.ts';
 
@@ -625,22 +625,22 @@ test('a delivered request is never re-applied, but the same link reopens after d
   assert.deepEqual(reopened.applied, ['a2']);
 });
 
-test('the profile sheet hides behind the lock and privacy curtain without losing flows', () => {
+test('inactive profile sheets expose no content and preserve external presenters', () => {
   const cases = [
-    // [appActive, locked, externalFlowInFlight, concealed]
-    [true, false, false, false],
-    [true, false, true, false],
-    [true, true, false, true], // the biometric lock always wins once Folio is active
-    [true, true, true, true],
-    [false, false, false, true], // app switcher / background privacy curtain
-    [false, true, false, true],
-    [false, false, true, false], // OIDC browser or certificate picker in front
-    [false, true, true, false], // iOS auth session: keep PKCE alive until active
+    // [appActive, locked, externalFlowInFlight, presentation]
+    [true, false, false, 'visible'],
+    [true, false, true, 'visible'],
+    [true, true, false, 'hidden'],
+    [true, true, true, 'hidden'],
+    [false, false, false, 'hidden'],
+    [false, true, false, 'hidden'],
+    [false, false, true, 'covered'],
+    [false, true, true, 'covered'],
   ];
-  for (const [appActive, locked, externalFlowInFlight, concealed] of cases) {
+  for (const [appActive, locked, externalFlowInFlight, presentation] of cases) {
     assert.equal(
-      shouldConcealProfileSheet({ appActive, locked, externalFlowInFlight }),
-      concealed,
+      profileSheetPresentation({ appActive, locked, externalFlowInFlight }),
+      presentation,
       JSON.stringify({ appActive, locked, externalFlowInFlight }),
     );
   }
@@ -688,8 +688,9 @@ test('the profile sheet keeps Test and Save explicit and releases every prepared
   assert.match(profileManagerSource, /if \(wasVisible\.current && !visible\) onVisibilityLost\(\);/);
   assert.match(profileManagerSource, /return \(\) => \{\n\s+controller\.current\?\.abort\(\);[\s\S]*discard\.current\(preparationId\)/);
   // The native modal is concealed for privacy without unmounting the draft.
-  assert.match(profileManagerSource, /visible=\{visible && !concealed\}/);
-  assert.match(profileManagerSource, /externalFlowInFlight: busy === 'test'/);
+  assert.match(profileManagerSource, /visible=\{visible && presentation !== 'hidden'\}/);
+  assert.match(profileManagerSource, /covered=\{presentation === 'covered'\}/);
+  assert.match(profileManagerSource, /externalFlowInFlight: busy === 'revoke'\s*\|\| \(busy === 'test' && \(authKind === 'oidc' \|\| authKind === 'mutual-tls'\)\)/);
   assert.match(appSource, /<AppPrivacyProvider value=\{privacyState\}>/);
   // The form shares the link's sign-in capability rule.
   assert.match(profileManagerSource, /const disabled = !isProfileAuthKindAvailable\(kind, authCapabilities\);/);

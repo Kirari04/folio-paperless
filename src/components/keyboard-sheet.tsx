@@ -32,6 +32,8 @@ export type KeyboardSheetHandle = {
 
 type KeyboardSheetProps = PropsWithChildren<{
   accessibilityLabel: string;
+  /** Keep the native window available to its presenter with no sheet content. */
+  covered?: boolean;
   maxHeight?: DimensionValue;
   onDismiss: () => void;
   onOpened?: () => void;
@@ -45,6 +47,7 @@ export const KeyboardSheet = forwardRef<KeyboardSheetHandle, KeyboardSheetProps>
     {
       accessibilityLabel,
       children,
+      covered = false,
       maxHeight = '88%',
       onDismiss,
       onOpened,
@@ -111,79 +114,87 @@ export const KeyboardSheet = forwardRef<KeyboardSheetHandle, KeyboardSheetProps>
     useImperativeHandle(forwardedRef, () => ({ close }), [close]);
 
     const handleShow = useCallback(() => {
-      if (!onOpened) return;
+      if (covered || !onOpened) return;
       if (focusTimer.current) clearTimeout(focusTimer.current);
       focusTimer.current = setTimeout(onOpened, reducedMotion ? 0 : 90);
-    }, [onOpened, reducedMotion]);
+    }, [covered, onOpened, reducedMotion]);
 
     return (
       <Modal
         animationType="none"
         hardwareAccelerated
         navigationBarTranslucent
-        onRequestClose={close}
+        onRequestClose={() => { if (!covered) close(); }}
         onShow={handleShow}
         presentationStyle="overFullScreen"
         statusBarTranslucent
         transparent
         visible={visible}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.overlay}>
-          <Animated.View
-            pointerEvents="none"
-            style={[styles.scrim, { opacity: transition.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0, 1],
-            }) }]}
-          />
-          <NativePressable
-            accessibilityLabel={t('common.closeLabel', { label: accessibilityLabel })}
-            onPress={close}
-            style={StyleSheet.absoluteFill}
-          />
-          <Animated.View
-            style={[
-              styles.sheetFrame,
-              {
-                maxHeight,
-                opacity: transition,
-                transform: [{
-                  translateY: transition.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [30, 0],
-                  }),
-                }],
-              },
-            ]}>
-            <SafeAreaView
-              accessibilityLabel={accessibilityLabel}
-              accessibilityViewIsModal
-              edges={['bottom']}
-              style={styles.sheet}>
-              <View style={styles.handle} />
-              <View style={styles.header}>
-                <View style={styles.headerCopy}>
-                  <Text style={styles.title}>{title}</Text>
-                  {!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
+        {covered ? (
+          <View importantForAccessibility="no-hide-descendants" style={styles.privacyCover} />
+        ) : (
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={styles.overlay}>
+            <Animated.View
+              pointerEvents="none"
+              style={[styles.scrim, { opacity: transition.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0, 1],
+              }) }]}
+            />
+            <NativePressable
+              accessibilityLabel={t('common.closeLabel', { label: accessibilityLabel })}
+              onPress={close}
+              style={StyleSheet.absoluteFill}
+            />
+            <Animated.View
+              style={[
+                styles.sheetFrame,
+                {
+                  maxHeight,
+                  opacity: transition,
+                  transform: [{
+                    translateY: transition.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [30, 0],
+                    }),
+                  }],
+                },
+              ]}>
+              <SafeAreaView
+                accessibilityLabel={accessibilityLabel}
+                accessibilityViewIsModal
+                edges={['bottom']}
+                style={styles.sheet}>
+                <View style={styles.handle} />
+                <View style={styles.header}>
+                  <View style={styles.headerCopy}>
+                    <Text style={styles.title}>{title}</Text>
+                    {!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
+                  </View>
+                  <Pressable
+                    accessibilityLabel={t('common.closeLabel', { label: accessibilityLabel })}
+                    onPress={close}
+                    style={styles.closeButton}>
+                    <X color={palette.ink} size={20} />
+                  </Pressable>
                 </View>
-                <Pressable
-                  accessibilityLabel={t('common.closeLabel', { label: accessibilityLabel })}
-                  onPress={close}
-                  style={styles.closeButton}>
-                  <X color={palette.ink} size={20} />
-                </Pressable>
-              </View>
-              {children}
-            </SafeAreaView>
-          </Animated.View>
-        </KeyboardAvoidingView>
+                {children}
+              </SafeAreaView>
+            </Animated.View>
+          </KeyboardAvoidingView>
+        )}
       </Modal>
     );
   },
 );
 
 const styles = createThemedStyleSheet({
+  privacyCover: {
+    flex: 1,
+    backgroundColor: palette.canvas,
+  },
   overlay: {
     flex: 1,
     justifyContent: 'flex-end',

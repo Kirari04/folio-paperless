@@ -74,10 +74,10 @@ opens directly. When a manual or prefilled draft, an edit, a connection test, or
 form is left untouched and a "New connection link" prompt names the link's server and offers **Use
 link** or **Ignore link**; **Use link** stays disabled until a running test or save finishes.
 Replacing the form, cancelling it, or closing the sheet discards any prepared but unsaved
-connection test. The profile sheet is a native modal, so it hides itself while the biometric lock
-or the background privacy curtain is showing and reappears with the draft intact; while a test it
-started is waiting on the system browser or a certificate picker, it stays mounted so the PKCE
-flow is not interrupted.
+connection test. The profile sheet hides behind the biometric lock and the background privacy
+curtain. While Folio is inactive during OIDC sign-in, OIDC sign-out, or certificate selection,
+the presentation window stays open with an opaque cover so the browser or picker can finish.
+The draft reappears when Folio is active and unlocked.
 
 Examples:
 

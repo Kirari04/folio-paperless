@@ -82,26 +82,18 @@ export function reduceConnectionLinkIntake(
 }
 
 /**
- * Whether the native profile sheet has to be hidden for privacy. A React
- * Native `Modal` is its own native window, so it would otherwise stay on top
- * of the biometric lock screen and of the privacy curtain shown while Folio is
- * in the background or the app switcher.
- *
- * Hiding never unmounts the sheet's owner, so the draft survives. While an
- * external flow the sheet started is in flight (the OIDC system browser, the
- * Android certificate picker, the document picker for a certificate), the app
- * is inactive or in the background *because of that flow*; tearing the sheet
- * down then could cancel the iOS authentication session and lose PKCE state,
- * so it stays mounted until Folio is active again. Once Folio is active and
- * locked, the lock always wins.
+ * The native modal sits above Folio's privacy curtain. While an external
+ * browser or picker needs its presenter, keep the native window and replace
+ * its contents with an opaque cover. Hiding the window lets the active lock
+ * screen take over and preserves the draft in the sheet's React owner.
  */
-export function shouldConcealProfileSheet(input: {
+export function profileSheetPresentation(input: {
   appActive: boolean;
   locked: boolean;
   externalFlowInFlight: boolean;
-}): boolean {
-  if (input.appActive) return input.locked;
-  return !input.externalFlowInFlight;
+}): 'visible' | 'covered' | 'hidden' {
+  if (input.appActive) return input.locked ? 'hidden' : 'visible';
+  return input.externalFlowInFlight ? 'covered' : 'hidden';
 }
 
 export type ProfileAuthKind = ConnectionProfileAuthDraft['kind'];

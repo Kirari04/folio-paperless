@@ -48,7 +48,7 @@ import {
   INITIAL_CONNECTION_LINK_INTAKE,
   isProfileAuthKindAvailable,
   reduceConnectionLinkIntake,
-  shouldConcealProfileSheet,
+  profileSheetPresentation,
   type ConnectionLinkIntakeEvent,
 } from '@/lib/auth/connection-link-intake';
 import type { ConnectionLinkRequest } from '@/lib/auth/connection-link-requests';
@@ -135,13 +135,11 @@ export function ProfileManagerSheet({ connectRequest, visible, onDismiss }: {
   const oidcVerifierAvailable = isOidcSignatureVerificationAvailable();
   const authCapabilities = { web: Platform.OS === 'web', oidcVerifierAvailable };
   const privacy = useAppPrivacy();
-  // The sheet is a native modal and would otherwise cover the lock screen and
-  // the background privacy curtain. Concealing it only hides the window; the
-  // draft, a prepared test, and an in-flight OIDC or certificate flow survive.
-  const concealed = shouldConcealProfileSheet({
+  const presentation = profileSheetPresentation({
     appActive: privacy.appActive,
     locked: privacy.locked,
-    externalFlowInFlight: busy === 'test',
+    externalFlowInFlight: busy === 'revoke'
+      || (busy === 'test' && (authKind === 'oidc' || authKind === 'mutual-tls')),
   });
   const intake = useRef(INITIAL_CONNECTION_LINK_INTAKE);
   const latestTestResult = useRef(testResult);
@@ -227,6 +225,7 @@ export function ProfileManagerSheet({ connectRequest, visible, onDismiss }: {
     setToken('');
     setPassword('');
     setOtpCode('');
+    setHeaders(emptyHeaders());
     setError(null);
     setPrefilled(false);
     setPrefillAuthUnavailable(null);
@@ -591,6 +590,7 @@ export function ProfileManagerSheet({ connectRequest, visible, onDismiss }: {
   return (
     <KeyboardSheet
       accessibilityLabel={t('profiles.managerLabel')}
+      covered={presentation === 'covered'}
       maxHeight="94%"
       onDismiss={() => {
         releaseSheetState();
@@ -599,7 +599,7 @@ export function ProfileManagerSheet({ connectRequest, visible, onDismiss }: {
       ref={sheetRef}
       subtitle={subtitle}
       title={title}
-      visible={visible && !concealed}>
+      visible={visible && presentation !== 'hidden'}>
       {screen === 'list' ? (
         <ScrollView
           contentContainerStyle={styles.scrollContent}
