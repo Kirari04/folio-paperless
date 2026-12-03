@@ -316,7 +316,7 @@ test('a French system locale renders French copy and French formatting', async (
   );
   assert.equal(probe.props.number, new Intl.NumberFormat('fr-FR').format(12_345.6));
   assert.equal(probe.props.list, new Intl.ListFormat('fr-FR').format(['Alpha', 'Beta', 'Gamma']));
-  assert.equal(probe.props.fileSize, '1,5 MB');
+  assert.equal(probe.props.fileSize, '1,5\u00a0Mo');
   assert.match(probe.props.documentDate, /^Aujourd’hui, /);
 
   await act(async () => renderer.unmount());
@@ -669,6 +669,25 @@ test('native shortcut and widget metadata have complete catalogs in every locale
       Object.keys(english.ios['Localizable.strings']).sort(),
     );
   }
+  const appConfig = JSON.parse(
+    await readFile(new URL('../app.json', import.meta.url), 'utf8'),
+  ).expo;
+  // Android's launcher and Settings label resolve @string/app_name, so every
+  // locale must translate it; iOS uses CFBundleDisplayName.
+  assert.equal(english.android.app_name, appConfig.name);
+  assert.equal(german.android.app_name, 'Folio für Paperless');
+  assert.equal(french.android.app_name, 'Folio pour Paperless');
+  for (const catalog of [english, german, french]) {
+    assert.equal(catalog.android.app_name, catalog.ios.CFBundleDisplayName);
+    assert.equal(catalog.android.app_name, catalog.android.CFBundleDisplayName);
+  }
+  // The local-network permission prompt is localized through InfoPlist.strings.
+  assert.equal(
+    english.ios.NSLocalNetworkUsageDescription,
+    appConfig.ios.infoPlist.NSLocalNetworkUsageDescription,
+  );
+  assert.match(german.ios.NSLocalNetworkUsageDescription, /lokalen Netzwerk/);
+  assert.match(french.ios.NSLocalNetworkUsageDescription, /réseau local/);
   assert.equal(french.android.folio_quick_scan_short, 'Scan rapide');
   assert.equal(french.ios['Localizable.strings'].folio_widget_display_name, 'Réception Folio');
   assert.equal(german.android.folio_quick_scan_short, 'Schnellscan');
@@ -925,9 +944,23 @@ test('explicit appearance publishes before native work and restores on transitio
   assert.match(providerSource, /yieldToPresentation: yieldToPresentationFrame/);
 });
 
-test('file sizes use locale-aware decimal separators', () => {
+test('file sizes use locale-aware decimal separators and units', () => {
   assert.equal(formatFileSizeForLocale(1.5 * 1024 * 1024, 'en'), '1.5 MB');
   assert.equal(formatFileSizeForLocale(1.5 * 1024 * 1024, 'de'), '1,5 MB');
+  assert.equal(formatFileSizeForLocale(0, 'en-US'), '0 B');
+  assert.equal(formatFileSizeForLocale(512, 'de-DE'), '512 B');
+  // French uses octet symbols (o, Ko, Mo, Go) with a non-breaking space.
+  assert.equal(formatFileSizeForLocale(1.5 * 1024 * 1024, 'fr'), '1,5\u00a0Mo');
+  assert.equal(formatFileSizeForLocale(1.5 * 1024 * 1024, 'fr-CA'), '1,5\u00a0Mo');
+  assert.equal(formatFileSizeForLocale(0, 'fr-FR'), '0\u00a0o');
+  assert.equal(formatFileSizeForLocale(2048, 'fr-FR'), '2\u00a0Ko');
+  assert.equal(formatFileSizeForLocale(3 * 1024 ** 3, 'fr-FR'), '3\u00a0Go');
+  for (const key of ['appError.cacheLimitMin', 'intakeRuntime.overLimit']) {
+    assert.match(en[key], / MB\b/);
+    assert.match(de[key], / MB\b/);
+    assert.match(fr[key], /\u00a0Mo\b/);
+    assert.doesNotMatch(fr[key], /MB/);
+  }
 });
 
 test('remote document details retain raw bytes for locale-aware file-size display', async () => {
@@ -982,4 +1015,68 @@ test('Expo config declares automatic appearance, native locales, and incoming sh
   assert.ok(sharing[1].android.singleShareMimeTypes.includes('text/plain'));
   assert.equal(widgets[1].widgets[0].displayName, 'folio_widget_display_name');
   assert.equal(widgets[1].widgets[0].description, 'folio_widget_description');
+});
+
+test('tag bulk validation names the action in the active language instead of a raw mode', async () => {
+  const documentsSource = await readFile(new URL('../src/app/documents.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(documentsSource, /\{ mode: request\.mode \}/);
+  assert.match(
+    documentsSource,
+    /t\(request\.mode === 'remove' \? 'library\.chooseTagRemove' : 'library\.chooseTagAdd'\)/,
+  );
+  assert.equal(en['library.chooseTagAdd'], 'Choose at least one tag to add.');
+  assert.equal(en['library.chooseTagRemove'], 'Choose at least one tag to remove.');
+  for (const catalog of [en, de, fr]) {
+    for (const key of ['library.chooseTagAdd', 'library.chooseTagRemove']) {
+      assert.doesNotMatch(catalog[key], /\{\{mode\}\}|\badd\b.*\bremove\b/);
+    }
+  }
+  assert.equal(fr['library.chooseTagAdd'], 'Choisissez au moins une étiquette à ajouter.');
+  assert.equal(fr['library.chooseTagRemove'], 'Choisissez au moins une étiquette à retirer.');
+});
+
+test('French count and noun templates read correctly for every interpolated value', () => {
+  // Counts arrive pre-formatted, so French copy uses number-neutral phrasing
+  // instead of a plural adjective that would be wrong for a single item.
+  for (const key of [
+    'library.selectedCount',
+    'library.shownCount',
+    'library.shownHidden',
+    'library.shownSearching',
+    'library.eligibleShort',
+    'bulk.selection',
+    'bulk.selectionHidden',
+    'bulk.succeeded',
+    'bulk.skipped',
+    'filter.selected',
+    'choice.selected',
+    'inbox.remaining',
+    'document.duplicateCount',
+    'document.duplicatesBadge',
+  ]) {
+    assert.doesNotMatch(
+      fr[key],
+      /sélectionnés|affichés|masqués|éligibles|réussis|ignorés|restants|doublons/iu,
+      `${key} pluralizes its count: ${fr[key]}`,
+    );
+  }
+  // Gendered or article-less templates no longer depend on the noun inserted.
+  assert.doesNotMatch(fr['catalogEditor.newTitle'], /^Nouveau /);
+  assert.doesNotMatch(fr['metadata.resourceLoadError'], /chargés/);
+  for (const key of [
+    'taskRuntime.pdfUncorrelated',
+    'taskRuntime.pdfAccepted',
+    'taskRuntime.bulkAccepted',
+  ]) {
+    assert.match(fr[key], /^L’opération « \{\{operation\}\} » a été acceptée/);
+  }
+  for (const key of ['fileActions.downloadBeforeOffline', 'fileActions.removedOffline']) {
+    assert.match(fr[key], /eprésentation « \{\{representation\}\} »/);
+  }
+  assert.equal(
+    fr['syncStatus.offlineLastSuccess'],
+    'Hors ligne · dernière synchronisation réussie le {{time}}',
+  );
+  assert.match(fr['savedViews.emptyCopy'], /Bibliothèque/);
+  assert.match(fr['savedViews.introCopy'], /Bibliothèque/);
 });

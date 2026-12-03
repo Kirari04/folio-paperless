@@ -98,14 +98,22 @@ export function formatListForLocale(
   return values.join(', ');
 }
 
+const fileSizeUnits = {
+  // French uses octet-based symbols and a non-breaking space before the unit.
+  fr: { units: ['o', 'Ko', 'Mo', 'Go', 'To'], separator: '\u00a0' },
+  default: { units: ['B', 'KB', 'MB', 'GB', 'TB'], separator: ' ' },
+} as const;
+
 export function formatFileSizeForLocale(bytes: number, localeTag: string) {
+  const { units, separator } = normalizedLanguageCode(localeTag) === 'fr'
+    ? fileSizeUnits.fr
+    : fileSizeUnits.default;
   if (!Number.isFinite(bytes) || bytes <= 0) {
-    return `${formatNumberForLocale(0, localeTag)} B`;
+    return `${formatNumberForLocale(0, localeTag)}${separator}${units[0]}`;
   }
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   const unitIndex = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
   const value = bytes / 1024 ** unitIndex;
   return `${formatNumberForLocale(value, localeTag, {
     maximumFractionDigits: unitIndex ? 1 : 0,
-  })} ${units[unitIndex]}`;
+  })}${separator}${units[unitIndex]}`;
 }
