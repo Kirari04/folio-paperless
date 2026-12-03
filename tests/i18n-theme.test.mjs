@@ -5,7 +5,7 @@ import test from 'node:test';
 import { createElement, useCallback, useState } from 'react';
 import { act, create } from 'react-test-renderer';
 
-import { de, en } from '../src/i18n/catalogs.ts';
+import { de, en, fr } from '../src/i18n/catalogs.ts';
 import {
   formatFileSizeForLocale,
   formatListForLocale,
@@ -37,6 +37,7 @@ const fixedNow = new Date('2026-08-02T10:15:00.000Z');
 const englishLocales = [{ languageCode: 'en', languageTag: 'en-US' }];
 const germanLocales = [{ languageCode: 'de', languageTag: 'de-DE' }];
 const swissGermanLocales = [{ languageCode: 'de', languageTag: 'de-CH' }];
+const frenchLocales = [{ languageCode: 'fr', languageTag: 'fr-FR' }];
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 function I18nProbe() {
@@ -119,34 +120,42 @@ function placeholders(message) {
   return [...message.matchAll(/{{(\w+)}}/g)].map((match) => match[1]).sort();
 }
 
-test('German and English catalogs have the same non-empty keys and placeholders', () => {
-  assert.deepEqual(Object.keys(de).sort(), Object.keys(en).sort());
-  for (const key of Object.keys(en)) {
-    assert.ok(en[key].trim(), `${key} is empty in English`);
-    assert.ok(de[key].trim(), `${key} is empty in German`);
-    assert.deepEqual(
-      placeholders(de[key]),
-      placeholders(en[key]),
-      `${key} uses different interpolation placeholders`,
-    );
+test('every translated catalog has the same non-empty keys and placeholders as English', () => {
+  for (const [locale, catalog] of Object.entries({ de, fr })) {
+    assert.deepEqual(Object.keys(catalog).sort(), Object.keys(en).sort(), `${locale} keys differ`);
+    for (const key of Object.keys(en)) {
+      assert.ok(en[key].trim(), `${key} is empty in English`);
+      assert.ok(catalog[key].trim(), `${key} is empty in ${locale}`);
+      assert.deepEqual(
+        placeholders(catalog[key]),
+        placeholders(en[key]),
+        `${key} uses different interpolation placeholders in ${locale}`,
+      );
+    }
   }
 });
 
-test('offline queue and coordinator fallbacks are localized in both catalogs', () => {
+test('offline queue and coordinator fallbacks are localized in every catalog', () => {
   assert.equal(en['taskRuntime.syncFailed'], 'Workspace synchronization failed.');
   assert.equal(de['taskRuntime.syncFailed'], 'Die Arbeitsbereichssynchronisierung ist fehlgeschlagen.');
+  assert.equal(fr['taskRuntime.syncFailed'], 'La synchronisation de l’espace de travail a échoué.');
   assert.match(en['appError.offlineMetadataMissing'], /filename and file type/);
   assert.match(de['appError.offlineMetadataMissing'], /Dateinamen und Dateityp/);
+  assert.match(fr['appError.offlineMetadataMissing'], /nom de fichier et le type de fichier/);
 });
 
-test('system locale selection falls back to English and honors German preferences', () => {
-  assert.equal(resolveSupportedLocale('system', ['fr', 'it']), 'en');
-  assert.equal(resolveSupportedLocale('system', ['fr', 'de']), 'de');
-  assert.equal(resolveSupportedLocale('system', ['fr', 'en', 'de']), 'en');
-  assert.equal(resolveSupportedLocale('system', ['fr', 'de', 'en']), 'de');
+test('system locale selection falls back to English and honors every supported language', () => {
+  assert.equal(resolveSupportedLocale('system', ['it', 'ja']), 'en');
+  assert.equal(resolveSupportedLocale('system', ['it', 'de']), 'de');
+  assert.equal(resolveSupportedLocale('system', ['it', 'en', 'de']), 'en');
+  assert.equal(resolveSupportedLocale('system', ['it', 'de', 'en']), 'de');
   assert.equal(resolveSupportedLocale('system', ['de-CH']), 'de');
+  assert.equal(resolveSupportedLocale('system', ['it', 'fr']), 'fr');
+  assert.equal(resolveSupportedLocale('system', ['fr-CH', 'de', 'en']), 'fr');
+  assert.equal(resolveSupportedLocale('system', ['de', 'fr']), 'de');
   assert.equal(resolveSupportedLocale('en', ['de']), 'en');
   assert.equal(resolveSupportedLocale('de', ['en']), 'de');
+  assert.equal(resolveSupportedLocale('fr', ['en']), 'fr');
 });
 
 test('native formatting stays usable when optional Intl constructors are absent', () => {
@@ -167,7 +176,7 @@ test('native formatting stays usable when optional Intl constructors are absent'
   }
 });
 
-test('representative screen copy interpolates in both supported languages', () => {
+test('representative screen copy interpolates in every supported language', () => {
   assert.equal(
     translate('en', 'home.taskCenterSummary', { active: 3, failed: 1 }),
     '3 active · 1 failed',
@@ -179,6 +188,14 @@ test('representative screen copy interpolates in both supported languages', () =
   assert.equal(
     translate('de', 'detail.openPreviewOf', { title: 'Rechnung' }),
     'Vollständige Vorschau von Rechnung öffnen',
+  );
+  assert.equal(
+    translate('fr', 'viewer.pageOf', { page: 2, count: 12 }),
+    'Page 2 sur 12',
+  );
+  assert.equal(
+    translate('fr', 'detail.openPreviewOf', { title: 'Facture' }),
+    'Ouvrir l’aperçu complet de Facture',
   );
 });
 
@@ -280,6 +297,31 @@ test('the real provider reactively follows system theme and locale, then honors 
   await act(async () => renderer.unmount());
 });
 
+test('a French system locale renders French copy and French formatting', async () => {
+  let renderer;
+  await act(async () => {
+    renderer = create(createElement(StatefulI18nHarness, {
+      systemLocales: frenchLocales,
+      systemScheme: 'light',
+    }));
+  });
+
+  const probe = renderer.root.findByType('folio-i18n-probe');
+  assert.equal(probe.props.locale, 'fr');
+  assert.equal(probe.props.localeTag, 'fr-FR');
+  assert.equal(probe.props.navigationLabel, 'Bibliothèque');
+  assert.equal(
+    probe.props.runtimeDiagnostic,
+    'Synchronisation échouée · aucun cache synchronisé pour l’instant',
+  );
+  assert.equal(probe.props.number, new Intl.NumberFormat('fr-FR').format(12_345.6));
+  assert.equal(probe.props.list, new Intl.ListFormat('fr-FR').format(['Alpha', 'Beta', 'Gamma']));
+  assert.equal(probe.props.fileSize, '1,5\u00a0Mo');
+  assert.match(probe.props.documentDate, /^Aujourd’hui, /);
+
+  await act(async () => renderer.unmount());
+});
+
 test('appearance resolution covers system, light, and dark rendering modes', () => {
   assert.equal(resolveColorScheme('system', 'dark'), 'dark');
   assert.equal(resolveColorScheme('system', null), 'light');
@@ -292,7 +334,11 @@ test('stored appearance and language survive restart and corrupt values fail saf
     appearance: 'dark',
     language: 'de',
   });
-  assert.deepEqual(parseStoredUiPreferences('{"appearance":"sepia","language":"fr"}'), {
+  assert.deepEqual(parseStoredUiPreferences('{"appearance":"light","language":"fr"}'), {
+    appearance: 'light',
+    language: 'fr',
+  });
+  assert.deepEqual(parseStoredUiPreferences('{"appearance":"sepia","language":"it"}'), {
     appearance: 'system',
     language: 'system',
   });
@@ -501,7 +547,7 @@ test('known Folio service diagnostics localize while Paperless text stays unchan
 
 test('every registered Folio-owned diagnostic resolves through both complete catalogs', () => {
   assert.ok(Object.keys(folioDiagnosticKeys).length >= 100);
-  for (const locale of ['en', 'de']) {
+  for (const locale of ['en', 'de', 'fr']) {
     setRuntimeLocale(locale);
     for (const [diagnostic, key] of Object.entries(folioDiagnosticKeys)) {
       const expected = translate(locale, key);
@@ -541,14 +587,17 @@ test('privacy-bounded iOS widget labels follow the active locale', () => {
   setRuntimeLocale('en');
 });
 
-test('Android widget resources have complete English and German label parity', async () => {
-  const paths = ['values', 'values-de'].map((directory) =>
+test('Android widget resources have complete label parity in every locale', async () => {
+  const paths = ['values', 'values-de', 'values-fr'].map((directory) =>
     new URL(`../modules/folio-platform/android/src/main/res/${directory}/folio_widget_strings.xml`, import.meta.url));
-  const [english, german] = await Promise.all(paths.map((path) => readFile(path, 'utf8')));
+  const [english, german, french] = await Promise.all(paths.map((path) => readFile(path, 'utf8')));
   const names = (source) => [...source.matchAll(/<string name="([^"]+)"/g)].map((match) => match[1]).sort();
   assert.deepEqual(names(german), names(english));
+  assert.deepEqual(names(french), names(english));
   assert.match(german, /Entsperren/);
   assert.match(german, /Schnellscan/);
+  assert.match(french, /Déverrouiller/);
+  assert.match(french, /Scan rapide/);
 });
 
 test('Android widget copy remains visible under large text and longer translations', async () => {
@@ -603,20 +652,44 @@ test('settings storage rows present explicit actions instead of navigation affor
   assert.equal(de['settings.clearCacheAction'], 'Jetzt leeren');
 });
 
-test('native shortcut and widget metadata have complete English and German catalogs', async () => {
-  const [english, german] = await Promise.all(
-    ['en', 'de'].map((locale) => readFile(
+test('native shortcut and widget metadata have complete catalogs in every locale', async () => {
+  const [english, german, french] = await Promise.all(
+    ['en', 'de', 'fr'].map((locale) => readFile(
       new URL(`../assets/locales/${locale}.json`, import.meta.url),
       'utf8',
     ).then(JSON.parse)),
   );
   for (const platform of ['ios', 'android']) {
     assert.deepEqual(Object.keys(german[platform]).sort(), Object.keys(english[platform]).sort());
+    assert.deepEqual(Object.keys(french[platform]).sort(), Object.keys(english[platform]).sort());
   }
-  assert.deepEqual(
-    Object.keys(german.ios['Localizable.strings']).sort(),
-    Object.keys(english.ios['Localizable.strings']).sort(),
+  for (const catalog of [german, french]) {
+    assert.deepEqual(
+      Object.keys(catalog.ios['Localizable.strings']).sort(),
+      Object.keys(english.ios['Localizable.strings']).sort(),
+    );
+  }
+  const appConfig = JSON.parse(
+    await readFile(new URL('../app.json', import.meta.url), 'utf8'),
+  ).expo;
+  // Android's launcher and Settings label resolve @string/app_name, so every
+  // locale must translate it; iOS uses CFBundleDisplayName.
+  assert.equal(english.android.app_name, appConfig.name);
+  assert.equal(german.android.app_name, 'Folio für Paperless');
+  assert.equal(french.android.app_name, 'Folio pour Paperless');
+  for (const catalog of [english, german, french]) {
+    assert.equal(catalog.android.app_name, catalog.ios.CFBundleDisplayName);
+    assert.equal(catalog.android.app_name, catalog.android.CFBundleDisplayName);
+  }
+  // The local-network permission prompt is localized through InfoPlist.strings.
+  assert.equal(
+    english.ios.NSLocalNetworkUsageDescription,
+    appConfig.ios.infoPlist.NSLocalNetworkUsageDescription,
   );
+  assert.match(german.ios.NSLocalNetworkUsageDescription, /lokalen Netzwerk/);
+  assert.match(french.ios.NSLocalNetworkUsageDescription, /réseau local/);
+  assert.equal(french.android.folio_quick_scan_short, 'Scan rapide');
+  assert.equal(french.ios['Localizable.strings'].folio_widget_display_name, 'Réception Folio');
   assert.equal(german.android.folio_quick_scan_short, 'Schnellscan');
   assert.equal(german.ios['Localizable.strings'].folio_search_long, 'Dokumente durchsuchen');
   assert.equal(german.ios['Localizable.strings'].folio_widget_display_name, 'Folio-Eingang');
@@ -871,9 +944,23 @@ test('explicit appearance publishes before native work and restores on transitio
   assert.match(providerSource, /yieldToPresentation: yieldToPresentationFrame/);
 });
 
-test('file sizes use locale-aware decimal separators', () => {
+test('file sizes use locale-aware decimal separators and units', () => {
   assert.equal(formatFileSizeForLocale(1.5 * 1024 * 1024, 'en'), '1.5 MB');
   assert.equal(formatFileSizeForLocale(1.5 * 1024 * 1024, 'de'), '1,5 MB');
+  assert.equal(formatFileSizeForLocale(0, 'en-US'), '0 B');
+  assert.equal(formatFileSizeForLocale(512, 'de-DE'), '512 B');
+  // French uses octet symbols (o, Ko, Mo, Go) with a non-breaking space.
+  assert.equal(formatFileSizeForLocale(1.5 * 1024 * 1024, 'fr'), '1,5\u00a0Mo');
+  assert.equal(formatFileSizeForLocale(1.5 * 1024 * 1024, 'fr-CA'), '1,5\u00a0Mo');
+  assert.equal(formatFileSizeForLocale(0, 'fr-FR'), '0\u00a0o');
+  assert.equal(formatFileSizeForLocale(2048, 'fr-FR'), '2\u00a0Ko');
+  assert.equal(formatFileSizeForLocale(3 * 1024 ** 3, 'fr-FR'), '3\u00a0Go');
+  for (const key of ['appError.cacheLimitMin', 'intakeRuntime.overLimit']) {
+    assert.match(en[key], / MB\b/);
+    assert.match(de[key], / MB\b/);
+    assert.match(fr[key], /\u00a0Mo\b/);
+    assert.doesNotMatch(fr[key], /MB/);
+  }
 });
 
 test('remote document details retain raw bytes for locale-aware file-size display', async () => {
@@ -905,7 +992,12 @@ test('Expo config declares automatic appearance, native locales, and incoming sh
 
   assert.equal(staticConfig.userInterfaceStyle, 'automatic');
   assert.equal(staticConfig.ios.infoPlist.CFBundleAllowMixedLocalizations, true);
-  assert.deepEqual(Object.keys(staticConfig.locales).sort(), ['de', 'en']);
+  assert.deepEqual(Object.keys(staticConfig.locales).sort(), ['de', 'en', 'fr']);
+  const localization = dynamicConfig.plugins.find(
+    (plugin) => Array.isArray(plugin) && plugin[0] === 'expo-localization',
+  );
+  assert.deepEqual(localization[1].supportedLocales.ios, ['en', 'de', 'fr']);
+  assert.deepEqual(localization[1].supportedLocales.android, ['en', 'de', 'fr']);
   assert.ok(pluginNames.includes('expo-localization'));
   assert.ok(pluginNames.includes('expo-system-ui'));
   assert.ok(pluginNames.includes('expo-sqlite'));
@@ -923,4 +1015,70 @@ test('Expo config declares automatic appearance, native locales, and incoming sh
   assert.ok(sharing[1].android.singleShareMimeTypes.includes('text/plain'));
   assert.equal(widgets[1].widgets[0].displayName, 'folio_widget_display_name');
   assert.equal(widgets[1].widgets[0].description, 'folio_widget_description');
+});
+
+test('tag bulk validation names the action in the active language instead of a raw mode', async () => {
+  const documentsSource = await readFile(new URL('../src/app/documents.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(documentsSource, /\{ mode: request\.mode \}/);
+  assert.match(
+    documentsSource,
+    /t\(request\.mode === 'remove' \? 'library\.chooseTagRemove' : 'library\.chooseTagAdd'\)/,
+  );
+  assert.equal(en['library.chooseTagAdd'], 'Choose at least one tag to add.');
+  assert.equal(en['library.chooseTagRemove'], 'Choose at least one tag to remove.');
+  for (const catalog of [en, de, fr]) {
+    for (const key of ['library.chooseTagAdd', 'library.chooseTagRemove']) {
+      assert.doesNotMatch(catalog[key], /\{\{mode\}\}|\badd\b.*\bremove\b/);
+    }
+  }
+  assert.equal(fr['library.chooseTagAdd'], 'Choisissez au moins une étiquette à ajouter.');
+  assert.equal(fr['library.chooseTagRemove'], 'Choisissez au moins une étiquette à retirer.');
+});
+
+test('French count and noun templates read correctly for every interpolated value', () => {
+  // Counts arrive pre-formatted, so French copy uses number-neutral phrasing
+  // instead of a plural adjective that would be wrong for a single item.
+  for (const key of [
+    'library.selectedCount',
+    'library.shownCount',
+    'library.shownHidden',
+    'library.shownSearching',
+    'library.eligibleShort',
+    'bulk.selection',
+    'bulk.selectionHidden',
+    'bulk.succeeded',
+    'bulk.skipped',
+    'filter.selected',
+    'choice.selected',
+    'choice.applySelected',
+    'inbox.remaining',
+    'document.duplicateCount',
+    'document.duplicatesBadge',
+  ]) {
+    assert.doesNotMatch(
+      fr[key],
+      /sélectionnés|affichés|masqués|éligibles|réussis|ignorés|restants|doublons/iu,
+      `${key} pluralizes its count: ${fr[key]}`,
+    );
+  }
+  assert.equal(translate('fr', 'library.oneSelected'), 'Sélection : 1');
+  // Gendered or article-less templates no longer depend on the noun inserted.
+  assert.doesNotMatch(fr['catalogEditor.newTitle'], /^Nouveau /);
+  assert.doesNotMatch(fr['metadata.resourceLoadError'], /chargés/);
+  for (const key of [
+    'taskRuntime.pdfUncorrelated',
+    'taskRuntime.pdfAccepted',
+    'taskRuntime.bulkAccepted',
+  ]) {
+    assert.match(fr[key], /^L’opération « \{\{operation\}\} » a été acceptée/);
+  }
+  for (const key of ['fileActions.downloadBeforeOffline', 'fileActions.removedOffline']) {
+    assert.match(fr[key], /eprésentation « \{\{representation\}\} »/);
+  }
+  assert.equal(
+    fr['syncStatus.offlineLastSuccess'],
+    'Hors ligne · dernière synchronisation réussie le {{time}}',
+  );
+  assert.match(fr['savedViews.emptyCopy'], /Bibliothèque/);
+  assert.match(fr['savedViews.introCopy'], /Bibliothèque/);
 });
