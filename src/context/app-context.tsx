@@ -3246,6 +3246,11 @@ export function AppProvider({ children }: PropsWithChildren) {
           source: options.source ?? 'picker',
         },
       );
+      // Scan review retains the session and displays the rejection inline, so
+      // retrying the same capture needn't create failed upload history.
+      if (options.deferSubmission && options.source === 'camera' && !staged.accepted.length) {
+        return staged;
+      }
       const selectedPreset = options.presetId
         ? uploadPresets.find((preset) => preset.id === options.presetId && preset.profileId === profileId)
         : undefined;
