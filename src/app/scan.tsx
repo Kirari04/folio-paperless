@@ -333,10 +333,14 @@ export default function ScanScreen() {
     return () => subscription.remove();
   }, []);
 
-  const depositScanFile = useCallback(async (file: PreparedScanFile) => {
+  const depositScanFile = useCallback(async (file: PreparedScanFile, expectedProfileId?: string | null) => {
     setSavingLabel(profileConfigured ? t('scan.securingCopy') : t('scan.adding'));
-    const intake = profileConfigured ? await prepareDocuments([file], 'camera') : null;
-    if (!profileConfigured) await importDocument(file);
+    const options = expectedProfileId !== undefined ? {
+      expectedProfileId,
+      throwOnStagingFailure: true,
+    } : undefined;
+    const intake = profileConfigured ? await prepareDocuments([file], 'camera', options) : null;
+    if (!profileConfigured) await importDocument(file, options);
     await hapticFeedback('confirm');
     return intake;
   }, [importDocument, prepareDocuments, profileConfigured, t]);
@@ -351,7 +355,7 @@ export default function ScanScreen() {
   }, [router]);
 
   const depositHandoff = useCallback(async (pending: ScanHandoff) => {
-    if (stagingRef.current) return;
+    if (stagingRef.current || !navigation.isFocused()) return;
     if (pending.profileId !== activeProfileIdRef.current) {
       setScanError(t('scan.handoffDestinationChanged'));
       await hapticFeedback('error');
@@ -362,13 +366,13 @@ export default function ScanScreen() {
     setScanError(null);
     setOfferFairScan(false);
     try {
-      const intake = await depositScanFile(pending.file);
+      const intake = await depositScanFile(pending.file, pending.profileId);
       // Intake keeps its own staged copy, so the hand-off file goes away.
       handoffRef.current = null;
       await discardTemporaryFiles([pending.file.uri]);
       if (!mountedRef.current) return;
       setHandoff(null);
-      routeAfterDeposit(intake?.batchId);
+      if (navigation.isFocused()) routeAfterDeposit(intake?.batchId);
     } catch (error) {
       if (!mountedRef.current) {
         handoffRef.current = null;
@@ -382,7 +386,7 @@ export default function ScanScreen() {
       stagingRef.current = false;
       if (mountedRef.current) setIsSaving(false);
     }
-  }, [depositScanFile, routeAfterDeposit, t]);
+  }, [depositScanFile, navigation, routeAfterDeposit, t]);
 
   const discardHandoff = useCallback(() => {
     if (stagingRef.current) return;
@@ -398,6 +402,7 @@ export default function ScanScreen() {
       || stagingRef.current
       || switchingRef.current
       || handoffRef.current
+      || !navigation.isFocused()
     ) return;
     smartLaunchRef.current = true;
     launchEngineRef.current = null;
@@ -468,7 +473,7 @@ export default function ScanScreen() {
     const deposit = depositHandoff(pending);
     finishLaunch();
     await deposit;
-  }, [depositHandoff, rememberHandoff, rememberScanSession, scanEngine, t]);
+  }, [depositHandoff, navigation, rememberHandoff, rememberScanSession, scanEngine, t]);
 
   useEffect(() => {
     if (

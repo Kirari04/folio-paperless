@@ -69,8 +69,9 @@ open-source FairScan app, through FairScan's documented, experimental
 - **FairScan** never opens another engine; the scan screen links the install
   page instead. Store builds link Google Play, GitHub builds link F-Droid.
 
-The intent is pinned to the official `org.fairscan.app` package and resolved
-with `MATCH_DEFAULT_ONLY`. Folio accepts only a `content://org.fairscan.app.fileprovider/`
+The intent is pinned to `org.fairscan.app` and resolved with `MATCH_DEFAULT_ONLY`.
+Folio relies on Android's package identity so both Google Play and F-Droid builds
+of FairScan work with their respective signing keys. Folio accepts only a `content://org.fairscan.app.fileprovider/`
 result that arrives with a read grant, opens it while the result is delivered,
 and copies at most 250 MiB (the intake limit) into its private cache on a
 worker thread. The copy must start with a PDF header and end with a `%%EOF`
@@ -79,9 +80,10 @@ one page. Failures reach JavaScript as stable codes with localized copy;
 provider paths and exception text are never shown.
 
 The returned PDF goes straight to the destination that was active when the scan
-started. While a scanner is open or the PDF is being saved, the destination and
-navigation stay locked. If saving fails, the screen keeps the PDF for a retry to
-that same destination and deletes it when the person discards it or leaves.
+started. While a scanner is open or the PDF is being saved, the scan screen blocks
+closing and destination changes. If another screen opens, Folio leaves it in place.
+If saving fails, the scan screen keeps the PDF for a retry to that same destination
+and deletes it when the person discards it or leaves.
 
 FairScan scans are not recovered after process death. If Android ends Folio's
 process while FairScan is open, or before the returned PDF is saved, the result

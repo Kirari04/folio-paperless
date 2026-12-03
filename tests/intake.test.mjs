@@ -257,6 +257,32 @@ test('staging failures do not expose provider paths or platform-owned messages',
   assert.doesNotMatch(result.rejected[0].error.message, /customer-123|private\/provider|Permission denied/);
 });
 
+test('a caller keeping its scan gets a staging error and can retry the same source', async () => {
+  const files = [{ uri: 'file:///scan.pdf', name: 'scan.pdf', mimeType: 'application/pdf' }];
+  let attempts = 0;
+  const options = {
+    profileId: 'profile-a',
+    source: 'camera',
+    throwOnStagingFailure: true,
+    adapter: {
+      async stage(candidate, name) {
+        assert.equal(candidate.uri, files[0].uri);
+        attempts += 1;
+        if (attempts === 1) throw new Error('Temporary storage error');
+        return { uri: 'private://scan', name, size: 42, mimeType: 'application/pdf' };
+      },
+      async remove() {
+        assert.fail('No staged copy needs cleanup');
+      },
+    },
+  };
+
+  await assert.rejects(stageIntakeBatch(files, options), /scan\.pdf/);
+  const result = await stageIntakeBatch(files, options);
+  assert.equal(result.accepted[0].localUri, 'private://scan');
+  assert.deepEqual(result.rejected, []);
+});
+
 test('preserves the exact source filename while using only a sanitized private name', async () => {
   const originalName = '../Invoice\u202E: 2026?.pdf';
   const result = await stageIntakeBatch([

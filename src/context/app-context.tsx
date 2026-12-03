@@ -309,7 +309,11 @@ type ImportDocumentOptions = {
   presetId?: string;
   source?: IntakeSource;
   deferSubmission?: boolean;
+  expectedProfileId?: string | null;
+  throwOnStagingFailure?: boolean;
 };
+
+type PrepareDocumentsOptions = Pick<ImportDocumentOptions, 'expectedProfileId' | 'throwOnStagingFailure'>;
 
 type IntakeRejectionNotice = {
   id: string;
@@ -400,7 +404,11 @@ type AppContextValue = {
   ) => Promise<void>;
   importDocument: (file: ImportFile, options?: ImportDocumentOptions) => Promise<void>;
   importDocuments: (files: ImportFile[], options?: ImportDocumentOptions) => Promise<AppIntakeBatchResult>;
-  prepareDocuments: (files: ImportFile[], source?: IntakeSource) => Promise<AppIntakeBatchResult>;
+  prepareDocuments: (
+    files: ImportFile[],
+    source?: IntakeSource,
+    options?: PrepareDocumentsOptions,
+  ) => Promise<AppIntakeBatchResult>;
   dismissIntakeRejectionBatch: (batchId: string) => void;
   updateUploadTask: (taskId: string, metadata: UploadMetadataDraft, presetId?: string) => Promise<void>;
   submitUploadTasks: (taskIds: string[]) => Promise<void>;
@@ -3217,6 +3225,12 @@ export function AppProvider({ children }: PropsWithChildren) {
       setOperationError(null);
 
       const profileId = credentials?.profileId ?? activeProfileIdRef.current;
+      if (options.expectedProfileId !== undefined && (
+        options.expectedProfileId !== activeProfileIdRef.current
+        || options.expectedProfileId !== profileId
+      )) {
+        throw new Error(translateRuntime('scan.handoffDestinationChanged'));
+      }
       if (!profileId) {
         const now = Date.now();
         const localDocuments = files.map((file, index): DocumentItem => ({
@@ -3256,6 +3270,7 @@ export function AppProvider({ children }: PropsWithChildren) {
           adapter: Platform.OS === 'web' ? webIntakeStagingAdapter : nativeIntakeStagingAdapter,
           profileId,
           source: options.source ?? 'picker',
+          throwOnStagingFailure: options.throwOnStagingFailure,
         },
       );
       const selectedPreset = options.presetId
@@ -3373,12 +3388,13 @@ export function AppProvider({ children }: PropsWithChildren) {
   );
 
   const prepareDocuments = useCallback(
-    async (files: ImportFile[], source: IntakeSource = 'picker') => {
+    async (files: ImportFile[], source: IntakeSource = 'picker', options?: PrepareDocumentsOptions) => {
       const profileId = credentials?.profileId ?? activeProfileIdRef.current;
       const preset = profileId
         ? defaultPresetForSource(uploadPresets, profileId, source)
         : undefined;
       return importDocuments(files, {
+        ...options,
         source,
         deferSubmission: true,
         presetId: preset?.id,

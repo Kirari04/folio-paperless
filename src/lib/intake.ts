@@ -109,6 +109,7 @@ export async function stageIntakeBatch(
     now?: () => Date;
     id?: () => string;
     maxBytes?: number;
+    throwOnStagingFailure?: boolean;
   },
 ): Promise<IntakeBatchResult> {
   const accepted: PersistentTask[] = [];
@@ -177,6 +178,9 @@ export async function stageIntakeBatch(
         ),
       });
     }
+  }
+  if (options.throwOnStagingFailure && accepted.length === 0 && rejected[0]) {
+    throw new Error(rejected[0].error.message);
   }
   return { accepted, rejected };
 }
