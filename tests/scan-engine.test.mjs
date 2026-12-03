@@ -240,6 +240,7 @@ test('the scan screen cleans late files and keeps failed hand-offs for a stable 
   assert.match(scanSource, /pending\.profileId !== activeProfileIdRef\.current/);
   assert.match(scanSource, /depositScanFile\(pending\.file, pending\.profileId\)/);
   assert.match(appContextSource, /options\.expectedProfileId !== profileId[\s\S]*?throw new Error\(translateRuntime\('scan\.handoffDestinationChanged'\)\)[\s\S]*?await stageIntakeBatch/);
+  assert.match(appContextSource, /await folioRepository\.writeTasks\(durableTasks\)[\s\S]*?options\.expectedProfileId !== undefined && activeProfileIdRef\.current !== profileId[\s\S]*?return \{ \.\.\.staged, accepted, batchId \}/);
   assert.match(scanSource, /\/\/ Keep the PDF for a retry to the same destination\./);
   // Leaving or discarding removes the kept PDF.
   assert.match(scanSource, /abandonedHandoff && !stagingRef\.current/);
@@ -247,7 +248,7 @@ test('the scan screen cleans late files and keeps failed hand-offs for a stable 
   // Destination changes and navigation wait for launches and saves.
   assert.match(scanSource, /const destinationLocked = navigationLocked \|\| !!switchingProfileId \|\| !!handoff/);
   assert.match(scanSource, /addListener\('beforeRemove'/);
-  assert.match(scanSource, /if \(navigation\.isFocused\(\)\) routeAfterDeposit\(intake\?\.batchId\)/);
+  assert.match(scanSource, /if \(navigation\.isFocused\(\) && pending\.profileId === activeProfileIdRef\.current\) \{\s*routeAfterDeposit\(intake\?\.batchId\)/);
   assert.match(scanSource, /smartLaunchRef\.current\s*\|\| stagingRef\.current\s*\|\| handoffRef\.current/);
   // The automatic launch only counts once its timer actually fires.
   assert.match(

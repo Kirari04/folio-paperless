@@ -3222,7 +3222,6 @@ export function AppProvider({ children }: PropsWithChildren) {
   const importDocuments = useCallback(
     async (files: ImportFile[], options: ImportDocumentOptions = {}): Promise<AppIntakeBatchResult> => {
       if (!files.length) return { accepted: [], rejected: [] };
-      setOperationError(null);
 
       const profileId = credentials?.profileId ?? activeProfileIdRef.current;
       if (options.expectedProfileId !== undefined && (
@@ -3231,6 +3230,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       )) {
         throw new Error(translateRuntime('scan.handoffDestinationChanged'));
       }
+      setOperationError(null);
       if (!profileId) {
         const now = Date.now();
         const localDocuments = files.map((file, index): DocumentItem => ({
@@ -3340,6 +3340,11 @@ export function AppProvider({ children }: PropsWithChildren) {
           ? staging.remove(task.profileId, task.localUri).catch(() => undefined)
           : Promise.resolve()));
         throw error;
+      }
+      // A handoff can finish after an external route switches profiles. Its
+      // tasks are already saved under the original profile for Task Center.
+      if (options.expectedProfileId !== undefined && activeProfileIdRef.current !== profileId) {
+        return { ...staged, accepted, batchId };
       }
       if (accepted[0] && options.onProgress) {
         importProgressCallbacks.current.set(accepted[0].id, options.onProgress);

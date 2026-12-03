@@ -372,7 +372,9 @@ export default function ScanScreen() {
       await discardTemporaryFiles([pending.file.uri]);
       if (!mountedRef.current) return;
       setHandoff(null);
-      if (navigation.isFocused()) routeAfterDeposit(intake?.batchId);
+      if (navigation.isFocused() && pending.profileId === activeProfileIdRef.current) {
+        routeAfterDeposit(intake?.batchId);
+      }
     } catch (error) {
       if (!mountedRef.current) {
         handoffRef.current = null;
