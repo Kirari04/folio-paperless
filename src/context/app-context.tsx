@@ -141,6 +141,10 @@ import {
   sortLibraryDocuments,
 } from '@/lib/library-filters';
 import {
+  canServeCachedLibraryResults,
+  type LibraryResultSource,
+} from '@/lib/library-search-policy';
+import {
   createSavedViewSnapshot,
   filterSavedViewSnapshot,
   resolveSavedViewSnapshot,
@@ -448,6 +452,7 @@ type AppContextValue = {
   searchLibrary: (request: PaperlessLibraryRequest) => Promise<{
     documents: DocumentItem[];
     totalDocuments: number;
+    source: LibraryResultSource;
   }>;
   loadTrash: () => Promise<PaperlessTrashWorkspace>;
   restoreTrash: (ids: string[]) => Promise<void>;
@@ -2955,9 +2960,17 @@ export function AppProvider({ children }: PropsWithChildren) {
               ),
             ).catch(() => undefined);
           }
-          return { documents: result.documents, totalDocuments: result.totalDocuments };
-        } catch {
+          return {
+            documents: result.documents,
+            totalDocuments: result.totalDocuments,
+            source: 'server' as const,
+          };
+        } catch (error) {
           // Continue with cached metadata for transient network/server errors.
+          // Anything else — a rejected token, a removed permission, a refused
+          // API version — has to reject so the library screen shows the error
+          // instead of serving stale documents as filtered results.
+          if (!canServeCachedLibraryResults(error)) throw error;
         }
       }
 
@@ -2971,7 +2984,7 @@ export function AppProvider({ children }: PropsWithChildren) {
           );
           if (snapshot) {
             const filtered = filterSavedViewSnapshot(snapshot, request);
-            return { documents: filtered, totalDocuments: filtered.length };
+            return { documents: filtered, totalDocuments: filtered.length, source: 'cache' as const };
           }
         }
         throw new Error(translateRuntime('appError.savedViewLiveRules'));
@@ -2994,7 +3007,7 @@ export function AppProvider({ children }: PropsWithChildren) {
           .toLocaleLowerCase()
           .includes(normalizedQuery);
       });
-      return { documents: filtered, totalDocuments: filtered.length };
+      return { documents: filtered, totalDocuments: filtered.length, source: 'cache' as const };
     },
     [catalog, credentials, documents, online],
   );

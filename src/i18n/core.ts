@@ -1,8 +1,10 @@
 import { catalogs, type TranslationKey } from './catalogs.ts';
 
+export const supportedLocales = ['en', 'de', 'fr'] as const;
+
 export type AppearancePreference = 'system' | 'light' | 'dark';
-export type LanguagePreference = 'system' | 'en' | 'de';
-export type SupportedLocale = 'en' | 'de';
+export type SupportedLocale = (typeof supportedLocales)[number];
+export type LanguagePreference = 'system' | SupportedLocale;
 export type InterpolationValues = Record<string, string | number>;
 
 export type LocaleDescriptor = {
@@ -14,6 +16,10 @@ function normalizedLanguageCode(value: string | null | undefined) {
   return value?.trim().toLocaleLowerCase().split(/[-_]/, 1)[0];
 }
 
+export function isSupportedLocale(value: string | null | undefined): value is SupportedLocale {
+  return supportedLocales.includes(value as SupportedLocale);
+}
+
 export function resolveSupportedLocale(
   preference: LanguagePreference,
   languageCodes: (string | null | undefined)[],
@@ -21,7 +27,7 @@ export function resolveSupportedLocale(
   if (preference !== 'system') return preference;
   for (const languageCode of languageCodes) {
     const normalized = normalizedLanguageCode(languageCode);
-    if (normalized === 'en' || normalized === 'de') return normalized;
+    if (isSupportedLocale(normalized)) return normalized;
   }
   return 'en';
 }
@@ -92,14 +98,22 @@ export function formatListForLocale(
   return values.join(', ');
 }
 
+const fileSizeUnits = {
+  // French uses octet-based symbols and a non-breaking space before the unit.
+  fr: { units: ['o', 'Ko', 'Mo', 'Go', 'To'], separator: '\u00a0' },
+  default: { units: ['B', 'KB', 'MB', 'GB', 'TB'], separator: ' ' },
+} as const;
+
 export function formatFileSizeForLocale(bytes: number, localeTag: string) {
+  const { units, separator } = normalizedLanguageCode(localeTag) === 'fr'
+    ? fileSizeUnits.fr
+    : fileSizeUnits.default;
   if (!Number.isFinite(bytes) || bytes <= 0) {
-    return `${formatNumberForLocale(0, localeTag)} B`;
+    return `${formatNumberForLocale(0, localeTag)}${separator}${units[0]}`;
   }
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   const unitIndex = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
   const value = bytes / 1024 ** unitIndex;
   return `${formatNumberForLocale(value, localeTag, {
     maximumFractionDigits: unitIndex ? 1 : 0,
-  })} ${units[unitIndex]}`;
+  })}${separator}${units[unitIndex]}`;
 }
