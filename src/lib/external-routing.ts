@@ -1,9 +1,8 @@
 import {
   CONNECTION_LINK_HOSTNAME,
-  CONNECTION_LINK_QUERY_PARAMETERS,
   connectionLinkQueryValues,
-  findConnectionLinkSecretParameter,
-  parseConnectionLinkParameters,
+  looksLikeConnectionLink,
+  parseConnectionLinkUrl,
   type ConnectionLinkRejectionCode,
   type ConnectionProfilePrefill,
 } from './auth/connection-link.ts';
@@ -151,7 +150,12 @@ export function parseExternalUrl(
 ): ExternalRouteParseResult {
   if (typeof input !== 'string') return rejected('not-a-string', source);
   const raw = input.trim();
+  // A recognizable connect link is always refused with a connect-* code, even
+  // when it is too long or too broken to parse, so the person is told the link
+  // is unusable instead of landing on Home without an explanation.
+  const connectCandidate = looksLikeConnectionLink(raw);
   if (!raw || raw.length > MAX_EXTERNAL_URL_LENGTH) {
+    if (connectCandidate) return rejected('connect-malformed-link', source);
     return rejected(raw.length > MAX_EXTERNAL_URL_LENGTH ? 'url-too-long' : 'invalid-url', source);
   }
 
@@ -159,9 +163,14 @@ export function parseExternalUrl(
   try {
     url = new URL(raw);
   } catch {
-    return rejected('invalid-url', source);
+    return rejected(connectCandidate ? 'connect-malformed-link' : 'invalid-url', source);
   }
   if (url.protocol !== `${FOLIO_URL_SCHEME}:`) return rejected('unsupported-scheme', source);
+  if (safeDecodePathSegment(url.hostname)?.toLowerCase() === CONNECTION_LINK_HOSTNAME) {
+    const parsed = parseConnectionLinkUrl(url);
+    if (!parsed.accepted) return rejected(parsed.code, source);
+    return { accepted: true, route: { kind: 'connect', source, prefill: parsed.prefill } };
+  }
   if (url.username || url.password || url.port || url.hash) {
     return rejected('unsafe-url-components', source);
   }
@@ -226,19 +235,6 @@ export function parseExternalUrl(
         ...(searchQuery === undefined ? {} : { query: searchQuery }),
       },
     };
-  }
-
-  if (routeName === CONNECTION_LINK_HOSTNAME && segments.length === 1) {
-    // A credential-shaped parameter is refused before the allowlist so the
-    // person is told that Folio never takes a secret from a link.
-    if (findConnectionLinkSecretParameter(url.searchParams.keys())) {
-      return rejected('connect-secret-in-link', source);
-    }
-    const query = readAllowedQuery(url, CONNECTION_LINK_QUERY_PARAMETERS);
-    if (query.error) return rejected(query.error, source);
-    const parsed = parseConnectionLinkParameters(query.values);
-    if (!parsed.accepted) return rejected(parsed.code, source);
-    return { accepted: true, route: { kind: 'connect', source, prefill: parsed.prefill } };
   }
 
   if (routeName === 'document' && segments.length === 2) {
@@ -327,7 +323,14 @@ export type InternalNavigationTarget =
   | { pathname: '/inbox' }
   | { pathname: '/tasks' }
   | { pathname: '/scan' }
-  | { pathname: '/settings'; params?: { connect?: string } }
+  | {
+      pathname: '/settings';
+      /**
+       * `connect` is the one-shot id of a staged connection-link request, never
+       * the link itself. See `connection-link-requests.ts`.
+       */
+      params?: { connect?: string };
+    }
   | { pathname: '/document/[id]'; params: { id: string } };
 
 export type ExternalNavigationDecision =
@@ -336,7 +339,16 @@ export type ExternalNavigationDecision =
       reason: 'bootstrap' | 'profile-selection' | 'biometric-lock' | 'profile-switch-required';
       requiredProfileId?: string;
     }
-  | { kind: 'navigate'; target: InternalNavigationTarget }
+  | {
+      kind: 'navigate';
+      target: InternalNavigationTarget;
+      /**
+       * The validated prefill of a connect route. It travels as a structured
+       * value next to the target instead of being re-serialized into a URL and
+       * re-parsed, so canonicalization can never lengthen or alter it.
+       */
+      connect?: ConnectionProfilePrefill;
+    }
   | {
       kind: 'fallback';
       target: { pathname: '/' };
@@ -376,12 +388,9 @@ function routeTarget(route: ExternalRoute): InternalNavigationTarget {
     case 'document':
       return { pathname: '/document/[id]', params: { id: route.documentId } };
     case 'connect':
-      // Settings owns the profile manager. The canonical link travels as a
-      // navigation parameter so the screen re-parses exactly what was accepted.
-      return {
-        pathname: '/settings',
-        params: { connect: serializeExternalRoute(route) },
-      };
+      // Settings owns the profile manager. The prefill itself is attached to
+      // the decision; the gateway stages it as a one-shot request.
+      return { pathname: '/settings' };
   }
 }
 
@@ -432,6 +441,9 @@ export async function resolveExternalNavigation(
             : 'document-missing';
       return { kind: 'fallback', target: { pathname: '/' }, reason };
     }
+  }
+  if (route.kind === 'connect') {
+    return { kind: 'navigate', target: routeTarget(route), connect: route.prefill };
   }
   return { kind: 'navigate', target: routeTarget(route) };
 }

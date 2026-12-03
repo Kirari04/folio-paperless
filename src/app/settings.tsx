@@ -21,7 +21,7 @@ import {
   Trash2,
 } from 'lucide-react-native';
 import Constants from 'expo-constants';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -56,9 +56,9 @@ import { presentRuntimeError } from '@/i18n/error-presentation';
 import { FOLIO_RELEASES_URL } from '@/lib/app-updates';
 import { IN_APP_APK_UPDATES_ENABLED } from '@/lib/distribution-runtime';
 import {
-  parseExternalUrl,
-  type ConnectionProfilePrefill,
-} from '@/lib/external-routing';
+  connectionLinkRequests,
+  type ConnectionLinkRequest,
+} from '@/lib/auth/connection-link-requests';
 import { useNavigationRoute, useRouter } from '@/lib/router';
 import { createNativeOsSearchIndexAdapter, type NativeOsSearchEngine } from '@/lib/os-search-native-adapter';
 import { presentSyncStatus, type SyncStatusTone } from '@/lib/sync-status-presentation';
@@ -118,28 +118,32 @@ export default function SettingsScreen() {
   } = useApp();
   const [profileManagerVisible, setProfileManagerVisible] = useState(false);
   const navigationRoute = useNavigationRoute();
-  const [dismissedConnectRouteKey, setDismissedConnectRouteKey] = useState<number | null>(null);
+  const [connectRequest, setConnectRequest] = useState<ConnectionLinkRequest | null>(null);
+  const [seenConnectRequestId, setSeenConnectRequestId] = useState<string | null>(null);
   const [cacheBusy, setCacheBusy] = useState<'clear' | 'pinned' | null>(null);
   const [preferenceSaving, setPreferenceSaving] = useState<keyof typeof preferences | null>(null);
   const [uiPreferenceSaving, setUiPreferenceSaving] = useState<'appearance' | 'language' | null>(null);
   const [preferenceError, setPreferenceError] = useState<string | null>(null);
-  // A folio-paperless://connect link arrives as a navigation parameter. The
-  // canonical link is re-parsed here, so the sheet only ever receives a prefill
-  // that already passed route validation. Each navigation carries its own key,
-  // which is what lets the same link open the sheet again after a dismissal.
-  const connectPrefill = useMemo<ConnectionProfilePrefill | null>(() => {
-    const link = navigationRoute.params.connect;
-    if (!link) return null;
-    const parsed = parseExternalUrl(link);
-    return parsed.accepted && parsed.route.kind === 'connect' ? parsed.route.prefill : null;
-  }, [navigationRoute.params.connect]);
-  const connectPrefillActive = connectPrefill !== null
-    && dismissedConnectRouteKey !== navigationRoute.key;
   const [osSearchCapability, setOsSearchCapability] = useState<OsSearchCapability | null>(() => (
     Platform.OS === 'web'
       ? { supported: false, engine: 'unsupported', reason: 'native-module-unavailable' }
       : null
   ));
+  // An accepted folio-paperless://connect link reaches Settings as the opaque id
+  // of a staged, already-validated request. Taking it consumes it, so the form
+  // opens once per link: re-renders, later visits, and unrelated navigation do
+  // not reopen it, while opening the same link again stages a fresh id. The
+  // request stays latched until the sheet is dismissed, so navigation that
+  // happens while the sheet is open neither hides it nor strands its cleanup.
+  const connectRequestId = navigationRoute.params.connect ?? null;
+  if (connectRequestId && connectRequestId !== seenConnectRequestId) {
+    setSeenConnectRequestId(connectRequestId);
+    const request = connectionLinkRequests.peek(connectRequestId);
+    if (request) setConnectRequest(request);
+  }
+  useEffect(() => {
+    if (connectRequestId) connectionLinkRequests.take(connectRequestId);
+  }, [connectRequestId]);
   const syncStatus = presentSyncStatus({
     connected: profileConfigured,
     lastSynced,
@@ -656,12 +660,12 @@ export default function SettingsScreen() {
     </AppShell>
 
     <ProfileManagerSheet
+      connectRequest={connectRequest}
       onDismiss={() => {
         setProfileManagerVisible(false);
-        setDismissedConnectRouteKey(navigationRoute.key);
+        setConnectRequest(null);
       }}
-      prefill={connectPrefillActive ? connectPrefill : null}
-      visible={profileManagerVisible || connectPrefillActive}
+      visible={profileManagerVisible || connectRequest !== null}
     />
     </>
   );
@@ -1101,10 +1105,10 @@ const themedStyles = createThemedStyleSheet({
     fontWeight: '700',
   },
   connectLinkHint: {
-    color: palette.faint,
+    color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 10,
-    lineHeight: 15,
+    fontSize: 12,
+    lineHeight: 17,
     paddingHorizontal: 4,
     marginTop: 8,
   },

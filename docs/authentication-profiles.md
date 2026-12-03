@@ -47,6 +47,11 @@ folio-paperless://connect?server=<url>[&auth=token|password|oidc][&name=<label>]
 | `client_id` | only when `auth=oidc`   | Public OIDC client ID registered for Folio.                          |
 | `scopes`    | no, `auth=oidc` only    | Space-separated scopes; Folio keeps its own defaults when absent.    |
 
+`scopes` is split on ASCII spaces only (`%20`, or `+` as form encoding). A literal plus sign inside a
+scope must be sent as `%2B` and stays part of that scope. `auth`, when present, must name a method;
+an empty `auth=` is refused instead of defaulting to `token`. `server` and `issuer` are limited to 512
+characters.
+
 Opening the link brings up Settings with the add-profile form already filled in. Every field stays
 editable, the mandatory connection test still has to pass, and OIDC still runs the full system
 browser PKCE flow. Nothing is written to the profile store until the person saves a tested profile,
@@ -54,6 +59,25 @@ so a link can put a suggestion on the screen and nothing more. A link received w
 closed is handled on the next cold start: it travels through the same consumed-once Expo linking
 cache as `scan`, `inbox`, and `search`, and it waits for bootstrap and for biometric unlock like
 every other external route.
+
+The prefilled form opens with a "Check where you're connecting" card that shows the server address,
+and for OIDC the sign-in provider, and asks the person to continue only if they recognize them. If
+the link asks for a sign-in method this build cannot offer (OIDC without a trusted signature
+verifier, or anything but an API token on web), the form falls back to an API token and says so.
+
+The validated prefill is handed to Settings as a one-shot in-memory request; only an opaque id
+travels in navigation, so the link is never re-serialized and re-parsed. Each accepted link is a new
+request, which is why opening the same link again after dismissing the form works.
+
+A link never overwrites work in progress. When it arrives while the profile list is idle, the form
+opens directly. When a manual or prefilled draft, an edit, a connection test, or a save is open, the
+form is left untouched and a "New connection link" prompt names the link's server and offers **Use
+link** or **Ignore link**; **Use link** stays disabled until a running test or save finishes.
+Replacing the form, cancelling it, or closing the sheet discards any prepared but unsaved
+connection test. The profile sheet is a native modal, so it hides itself while the biometric lock
+or the background privacy curtain is showing and reappears with the draft intact; while a test it
+started is waiting on the system browser or a certificate picker, it stays mounted so the PKCE
+flow is not interrupted.
 
 Examples:
 
@@ -74,12 +98,23 @@ folio-paperless://connect?server=https%3A%2F%2Fpaperless.example.com&auth=oidc&i
   addresses (`localhost`, `127.0.0.0/8`, `::1`, `10/8`, `172.16/12`, `192.168/16`, and
   `.local`/`.internal`/`.home`/`.lan` names), which a self-hosted Paperless legitimately uses.
   `issuer` must always use HTTPS and carry no query or fragment.
-- **Anything outside the parameter list**, a repeated parameter, credentials embedded in `server`,
-  an unknown `auth` value, OIDC parameters on a non-OIDC link, a missing issuer or client ID on an
-  OIDC link, a display name over 64 characters, and a control character anywhere.
+  Credential aliases are matched after lowercasing and removing separators, so `access-token`,
+  `accessToken`, `X-Api-Key`, and `session_id` are refused the same way. User information in the
+  link (`folio-paperless://user:pass@connect`), in `server`, or in `issuer`, and a credential-shaped
+  parameter in a query or fragment of `server`, `issuer`, or the link itself, count as credentials
+  too.
+- **Anything outside the parameter list**, a repeated parameter, an extra path, a port or fragment
+  on the link, a query or fragment in `server`, an unknown or empty `auth` value, OIDC parameters on
+  a non-OIDC link, a missing issuer or client ID on an OIDC link, a display name over 64 characters,
+  a link longer than 2,048 characters, and a control character anywhere. "Control character"
+  includes C0 and C1 controls, bidirectional overrides and isolates, zero-width and other invisible
+  formatting characters, line separators, and the replacement character left by a broken percent
+  escape.
 
 A refused link explains itself instead of silently falling back to Home, because the fix is to ask
-for a corrected link.
+for a corrected link. The explanation is localized, names the problem (credential, unencrypted
+server, invalid server, unsupported sign-in method, incomplete OIDC details, or a damaged link), and
+never repeats the link itself. It leaves any open form untouched.
 
 ### Making a QR code
 
