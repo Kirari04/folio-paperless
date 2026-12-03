@@ -25,6 +25,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Linking,
   Modal,
   Platform,
@@ -49,13 +50,33 @@ import {
   SmartScannerUnavailableError,
   SmartScanSession,
   type PreparedScanFile,
+  type ScanLaunchResult,
 } from '@/lib/document-scanner';
-import { FAIRSCAN_FDROID_URL } from '@/lib/fairscan-scanner';
+import { FOLIO_DISTRIBUTION_CHANNEL } from '@/lib/distribution-runtime';
+import { fairScanInstallTarget } from '@/lib/fairscan-contract';
+import { FairScanError, type FairScanErrorReason } from '@/lib/fairscan-scanner';
+import { supportsFairScan, type ScanEngine } from '@/lib/scan-engine';
 import { useRouter } from '@/lib/router';
 import type { RootStackParamList } from '@/lib/router';
 import type { ConnectionProfile } from '@/lib/auth/profile-store';
 
 type CaptureKind = 'smart' | 'manual';
+
+/**
+ * A PDF FairScan handed over that Folio has not saved yet. It stays on this
+ * screen for a retry, bound to the destination that was active when the scan
+ * started, and is deleted when the person discards it or leaves.
+ *
+ * It lives in memory only. If Android ends Folio's process while FairScan is
+ * open, or before the PDF is saved, the scan is gone and the person scans
+ * again: restoring it would mean guessing a destination nobody confirmed.
+ */
+type ScanHandoff = {
+  file: PreparedScanFile;
+  profileId: string | null;
+};
+
+const fairScanInstall = fairScanInstallTarget(FOLIO_DISTRIBUTION_CHANNEL);
 
 type Translator = (key: TranslationKey, values?: Record<string, string | number>) => string;
 
@@ -63,19 +84,43 @@ function pluralPages(count: number, t: Translator, formatNumber: (value: number)
   return count === 1 ? t('scan.pageOne') : t('scan.pageMany', { count: formatNumber(count) });
 }
 
-function scannerMessage(error: unknown, t: Translator) {
+const fairScanErrorKeys: Record<FairScanErrorReason, TranslationKey> = {
+  'bridge-missing': 'scan.fairScanBridgeMissing',
+  'not-installed': 'scan.fairScanMissing',
+  busy: 'scan.fairScanBusy',
+  'launch-failed': 'scan.fairScanLaunchFailed',
+  'invalid-result': 'scan.fairScanInvalidResult',
+  'too-large': 'scan.fairScanTooLarge',
+  'copy-failed': 'scan.fairScanCopyFailed',
+  interrupted: 'scan.fairScanInterrupted',
+};
+
+function presentScannerFailure(error: unknown, t: Translator): { message: string; offerFairScan: boolean } {
+  if (error instanceof FairScanError) {
+    // FairScan failures always use fixed copy: their details may name
+    // provider paths and are never shown.
+    return {
+      message: t(fairScanErrorKeys[error.reason]),
+      offerFairScan: error.reason === 'not-installed',
+    };
+  }
   if (error instanceof ScanEngineUnavailableError) {
-    return error.reason === 'fairscan-not-installed'
-      ? t('scan.fairScanMissing')
-      : t('scan.noScanEngine');
+    return { message: t('scan.noScanEngine'), offerFairScan: false };
   }
   if (error instanceof SmartScannerUnavailableError) {
     if (/hybrid object|nitro|native module/i.test(error.message)) {
-      return t('scan.buildRequired');
+      return { message: t('scan.buildRequired'), offerFairScan: false };
     }
-    return t('scan.unavailable');
+    return supportsFairScan(Platform.OS)
+      ? { message: t('scan.builtInUnavailableTryFairScan'), offerFairScan: true }
+      : { message: t('scan.unavailable'), offerFairScan: false };
   }
-  return presentRuntimeError(error, t('scan.openError'));
+  return { message: presentRuntimeError(error, t('scan.openError')), offerFairScan: false };
+}
+
+function discardLaunchResult(result: ScanLaunchResult) {
+  if (result.kind === 'session') void discardSmartScan(result.session);
+  if (result.kind === 'document') void discardTemporaryFiles([result.file.uri]);
 }
 
 function DestinationControl({
@@ -190,6 +235,14 @@ export default function ScanScreen() {
   const scanSessionRef = useRef<SmartScanSession | null>(null);
   const autoLaunchRef = useRef(false);
   const smartLaunchRef = useRef(false);
+  const launchEngineRef = useRef<ScanEngine | null>(null);
+  const leftForScannerRef = useRef(false);
+  const stagingRef = useRef(false);
+  const switchingRef = useRef(false);
+  const handoffRef = useRef<ScanHandoff | null>(null);
+  const leavingRef = useRef(false);
+  const navigationLockedRef = useRef(false);
+  const activeProfileIdRef = useRef<string | null>(null);
   const [permission, requestPermission] = useCameraPermissions();
   const [manualMode, setManualMode] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
@@ -202,7 +255,10 @@ export default function ScanScreen() {
   const [isSaving, setIsSaving] = useState(false);
   const [savingLabel, setSavingLabel] = useState(() => t('scan.uploading'));
   const [scanError, setScanError] = useState<string | null>(null);
-  const [fairScanMissing, setFairScanMissing] = useState(false);
+  const [offerFairScan, setOfferFairScan] = useState(false);
+  const [launchEngine, setLaunchEngine] = useState<ScanEngine | null>(null);
+  const [receivingScan, setReceivingScan] = useState(false);
+  const [handoff, setHandoff] = useState<ScanHandoff | null>(null);
   const [destinationVisible, setDestinationVisible] = useState(false);
   const [switchingProfileId, setSwitchingProfileId] = useState<string | null>(null);
   const [requestedProfileId, setRequestedProfileId] = useState<string | null>(null);
@@ -219,10 +275,19 @@ export default function ScanScreen() {
     switchProfile,
   } = useApp();
   const scanEngine = preferences.scanEngine;
+  // While a scanner is open or a scan is being saved, this screen owns files
+  // and a destination; leaving would strand them.
+  const navigationLocked = isLaunchingSmart || isSaving;
+  const destinationLocked = navigationLocked || !!switchingProfileId || !!handoff;
 
   const rememberScanSession = useCallback((session: SmartScanSession | null) => {
     scanSessionRef.current = session;
     setScanSession(session);
+  }, []);
+
+  const rememberHandoff = useCallback((next: ScanHandoff | null) => {
+    handoffRef.current = next;
+    setHandoff(next);
   }, []);
 
   useEffect(() => {
@@ -232,12 +297,41 @@ export default function ScanScreen() {
       const abandonedSession = scanSessionRef.current;
       scanSessionRef.current = null;
       if (abandonedSession) void discardSmartScan(abandonedSession);
+      // A save still running cleans its own file when it finishes.
+      const abandonedHandoff = handoffRef.current;
+      handoffRef.current = null;
+      if (abandonedHandoff && !stagingRef.current) {
+        void discardTemporaryFiles([abandonedHandoff.file.uri]);
+      }
     };
   }, []);
 
   useEffect(() => {
-    navigation.setOptions({ gestureEnabled: !isSaving });
-  }, [isSaving, navigation]);
+    activeProfileIdRef.current = activeProfile?.id ?? null;
+  }, [activeProfile?.id]);
+
+  useEffect(() => {
+    navigationLockedRef.current = navigationLocked;
+    navigation.setOptions({ gestureEnabled: !navigationLocked });
+  }, [navigation, navigationLocked]);
+
+  useEffect(() => navigation.addListener('beforeRemove', (event) => {
+    if (leavingRef.current) return;
+    if (navigationLockedRef.current || smartLaunchRef.current || stagingRef.current) {
+      event.preventDefault();
+    }
+  }), [navigation]);
+
+  useEffect(() => {
+    // FairScan runs as its own activity. Folio coming back to the foreground
+    // while FairScan is pending means the PDF is being received and checked.
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (!smartLaunchRef.current || launchEngineRef.current !== 'fairscan') return;
+      if (state === 'background') leftForScannerRef.current = true;
+      if (state === 'active' && leftForScannerRef.current) setReceivingScan(true);
+    });
+    return () => subscription.remove();
+  }, []);
 
   const depositScanFile = useCallback(async (file: PreparedScanFile) => {
     setSavingLabel(profileConfigured ? t('scan.securingCopy') : t('scan.adding'));
@@ -248,6 +342,7 @@ export default function ScanScreen() {
   }, [importDocument, prepareDocuments, profileConfigured, t]);
 
   const routeAfterDeposit = useCallback((batchId: string | undefined) => {
+    leavingRef.current = true;
     if (batchId) {
       router.replace({ pathname: '/intake', params: { batchId } });
     } else {
@@ -255,54 +350,125 @@ export default function ScanScreen() {
     }
   }, [router]);
 
-  const startScan = useCallback(async () => {
-    if (smartLaunchRef.current) return;
-    smartLaunchRef.current = true;
-    setIsLaunchingSmart(true);
+  const depositHandoff = useCallback(async (pending: ScanHandoff) => {
+    if (stagingRef.current) return;
+    if (pending.profileId !== activeProfileIdRef.current) {
+      setScanError(t('scan.handoffDestinationChanged'));
+      await hapticFeedback('error');
+      return;
+    }
+    stagingRef.current = true;
+    setIsSaving(true);
     setScanError(null);
-    setFairScanMissing(false);
+    setOfferFairScan(false);
     try {
-      const result = await launchScanner(scanEngine);
+      const intake = await depositScanFile(pending.file);
+      // Intake keeps its own staged copy, so the hand-off file goes away.
+      handoffRef.current = null;
+      await discardTemporaryFiles([pending.file.uri]);
       if (!mountedRef.current) return;
-      if (result.kind === 'cancelled') return;
-      if (result.kind === 'session') {
-        animateLayout();
-        setCaptureKind('smart');
-        setSelectedPage(0);
-        rememberScanSession(result.session);
-        await hapticFeedback('confirm');
+      setHandoff(null);
+      routeAfterDeposit(intake?.batchId);
+    } catch (error) {
+      if (!mountedRef.current) {
+        handoffRef.current = null;
+        await discardTemporaryFiles([pending.file.uri]);
         return;
       }
-      // An external engine has already shown its own review and export step,
-      // so its PDF goes straight into Folio's existing deposit flow.
-      setIsSaving(true);
-      try {
-        const intake = await depositScanFile(result.file);
-        // The deposit flow keeps its own staged copy, so the cached hand-off
-        // file from the external engine goes away right after.
-        await discardTemporaryFiles([result.file.uri]);
-        routeAfterDeposit(intake?.batchId);
-      } catch (error) {
-        await discardTemporaryFiles([result.file.uri]);
-        if (!mountedRef.current) return;
-        setScanError(presentRuntimeError(error, t('scan.saveError')));
-        await hapticFeedback('error');
-      } finally {
-        if (mountedRef.current) setIsSaving(false);
-      }
-    } catch (error) {
-      if (!mountedRef.current) return;
-      setFairScanMissing(
-        error instanceof ScanEngineUnavailableError
-          && error.reason === 'fairscan-not-installed',
-      );
-      setScanError(scannerMessage(error, t));
+      // Keep the PDF for a retry to the same destination.
+      setScanError(presentRuntimeError(error, t('scan.saveError')));
       await hapticFeedback('error');
     } finally {
-      smartLaunchRef.current = false;
-      if (mountedRef.current) setIsLaunchingSmart(false);
+      stagingRef.current = false;
+      if (mountedRef.current) setIsSaving(false);
     }
-  }, [depositScanFile, rememberScanSession, routeAfterDeposit, scanEngine, t]);
+  }, [depositScanFile, routeAfterDeposit, t]);
+
+  const discardHandoff = useCallback(() => {
+    if (stagingRef.current) return;
+    const discarded = handoffRef.current;
+    rememberHandoff(null);
+    setScanError(null);
+    if (discarded) void discardTemporaryFiles([discarded.file.uri]);
+  }, [rememberHandoff]);
+
+  const startScan = useCallback(async () => {
+    if (
+      smartLaunchRef.current
+      || stagingRef.current
+      || switchingRef.current
+      || handoffRef.current
+    ) return;
+    smartLaunchRef.current = true;
+    launchEngineRef.current = null;
+    leftForScannerRef.current = false;
+    // The scan belongs to the destination shown when it started; the
+    // destination control stays locked until the scan is saved or discarded.
+    const profileId = activeProfileIdRef.current;
+    setDestinationVisible(false);
+    setIsLaunchingSmart(true);
+    setLaunchEngine(null);
+    setReceivingScan(false);
+    setScanError(null);
+    setOfferFairScan(false);
+
+    const finishLaunch = () => {
+      smartLaunchRef.current = false;
+      launchEngineRef.current = null;
+      if (!mountedRef.current) return;
+      setIsLaunchingSmart(false);
+      setLaunchEngine(null);
+      setReceivingScan(false);
+    };
+
+    let result: ScanLaunchResult;
+    try {
+      result = await launchScanner(scanEngine, {
+        onEngine: (engine) => {
+          launchEngineRef.current = engine;
+          if (mountedRef.current) setLaunchEngine(engine);
+        },
+      });
+    } catch (error) {
+      finishLaunch();
+      if (!mountedRef.current) return;
+      const failure = presentScannerFailure(error, t);
+      setScanError(failure.message);
+      setOfferFairScan(failure.offerFairScan);
+      await hapticFeedback('error');
+      return;
+    }
+
+    if (!mountedRef.current) {
+      // The screen went away while the scanner was open.
+      finishLaunch();
+      discardLaunchResult(result);
+      return;
+    }
+    if (result.kind === 'cancelled') {
+      finishLaunch();
+      return;
+    }
+    if (result.kind === 'session') {
+      finishLaunch();
+      animateLayout();
+      setCaptureKind('smart');
+      setSelectedPage(0);
+      rememberScanSession(result.session);
+      await hapticFeedback('confirm');
+      return;
+    }
+
+    // An external engine has already shown its own review and export step,
+    // so its PDF goes straight into Folio's deposit flow. The deposit starts
+    // saving before the launch state clears, so navigation never unlocks
+    // in between.
+    const pending: ScanHandoff = { file: result.file, profileId };
+    rememberHandoff(pending);
+    const deposit = depositHandoff(pending);
+    finishLaunch();
+    await deposit;
+  }, [depositHandoff, rememberHandoff, rememberScanSession, scanEngine, t]);
 
   useEffect(() => {
     if (
@@ -312,13 +478,24 @@ export default function ScanScreen() {
       || !preferencesReady
       || profiles.length > 1
     ) return;
-    autoLaunchRef.current = true;
-    const timer = setTimeout(() => void startScan(), 220);
+    const timer = setTimeout(() => {
+      // Only a launch that actually happens counts; a timer cleared by a
+      // re-render must not use up the automatic start.
+      if (autoLaunchRef.current) return;
+      autoLaunchRef.current = true;
+      void startScan();
+    }, 220);
     return () => clearTimeout(timer);
   }, [isBootstrapping, preferencesReady, profiles.length, startScan]);
 
   async function selectDestination(profileId: string) {
-    if (isSaving || switchingProfileId) return;
+    if (
+      isSaving
+      || switchingRef.current
+      || smartLaunchRef.current
+      || stagingRef.current
+      || handoffRef.current
+    ) return;
     setScanError(null);
     if (activeProfile?.id === profileId) {
       setDestinationVisible(false);
@@ -326,6 +503,7 @@ export default function ScanScreen() {
     }
     setRequestedProfileId(profileId);
     setCompletedSwitchId(null);
+    switchingRef.current = true;
     setSwitchingProfileId(profileId);
     try {
       await switchProfile(profileId);
@@ -336,6 +514,7 @@ export default function ScanScreen() {
       setScanError(presentRuntimeError(error, t('profiles.error')));
       await hapticFeedback('error');
     } finally {
+      switchingRef.current = false;
       setSwitchingProfileId(null);
     }
   }
@@ -455,11 +634,7 @@ export default function ScanScreen() {
       const intake = profileConfigured ? await prepareDocuments(files, 'picker') : null;
       if (!profileConfigured) await Promise.all(files.map((file) => importDocument(file)));
       await hapticFeedback('confirm');
-      if (intake?.batchId) {
-        router.replace({ pathname: '/intake', params: { batchId: intake.batchId } });
-      } else {
-        router.replace('/inbox');
-      }
+      routeAfterDeposit(intake?.batchId);
     } catch (error) {
       setScanError(presentRuntimeError(error, t('scan.importError')));
       await hapticFeedback('error');
@@ -783,13 +958,47 @@ export default function ScanScreen() {
     );
   }
 
+  const handoffFailed = !!handoff && !isSaving;
+  const launcherTitle = isSaving && handoff
+    ? savingLabel
+    : handoffFailed
+      ? t('scan.handoffFailedTitle')
+      : isLaunchingSmart
+        ? receivingScan
+          ? t('scan.receivingTitle')
+          : launchEngine === 'fairscan'
+            ? t('scan.fairScanOpenTitle')
+            : t('scan.preparing')
+        : t('scan.hero');
+  const launcherCopy = isSaving && handoff
+    ? t('scan.handoffSavingCopy')
+    : handoffFailed
+      ? t('scan.handoffFailedCopy')
+      : isLaunchingSmart
+        ? receivingScan
+          ? t('scan.receivingCopy')
+          : launchEngine === 'fairscan'
+            ? t('scan.fairScanOpenCopy')
+            : launchEngine === 'builtin'
+              ? t('scan.firstRunCopy')
+              : t('scan.heroCopy')
+        : t('scan.heroCopy');
+  const launchButtonLabel = receivingScan
+    ? t('scan.receiving')
+    : launchEngine === 'fairscan'
+      ? t('scan.waitingFairScan')
+      : t('scan.opening');
+  const launcherActionsDisabled = destinationLocked;
+
   return (
     <SafeAreaView style={styles.launcher}>
       <View style={styles.launcherHeader}>
         <Pressable
           accessibilityLabel={t('scan.close')}
+          accessibilityState={{ disabled: navigationLocked }}
+          disabled={navigationLocked}
           onPress={() => router.back()}
-          style={styles.lightIconButton}>
+          style={[styles.lightIconButton, navigationLocked && styles.disabledButton]}>
           <X color={palette.ink} size={21} />
         </Pressable>
         <Text style={styles.launcherHeaderTitle}>{t('scan.title')}</Text>
@@ -798,7 +1007,7 @@ export default function ScanScreen() {
 
       {!!activeProfile && (
         <DestinationControl
-          disabled={isSaving || !!switchingProfileId}
+          disabled={destinationLocked}
           onPress={() => setDestinationVisible(true)}
           profile={activeProfile}
           t={t}
@@ -809,16 +1018,12 @@ export default function ScanScreen() {
         <View style={styles.smartMark}>
           <View style={styles.smartMarkBack} />
           <ScanLine color={palette.lime} size={48} strokeWidth={1.8} />
-          {isLaunchingSmart && <ActivityIndicator color={palette.onDark} style={styles.smartSpinner} />}
+          {(isLaunchingSmart || (isSaving && !!handoff)) && (
+            <ActivityIndicator color={palette.onDark} style={styles.smartSpinner} />
+          )}
         </View>
-        <Text style={styles.launcherTitle}>
-          {isLaunchingSmart ? t('scan.preparing') : t('scan.hero')}
-        </Text>
-        <Text style={styles.launcherCopy}>
-          {isLaunchingSmart
-            ? t('scan.firstRunCopy')
-            : t('scan.heroCopy')}
-        </Text>
+        <Text accessibilityLiveRegion="polite" style={styles.launcherTitle}>{launcherTitle}</Text>
+        <Text style={styles.launcherCopy}>{launcherCopy}</Text>
 
         <View style={styles.capabilityList}>
           <View style={styles.capabilityRow}>
@@ -838,13 +1043,17 @@ export default function ScanScreen() {
         {!!scanError && (
           <View accessibilityLiveRegion="polite" style={styles.launcherError}>
             <Text style={styles.launcherErrorText}>{scanError}</Text>
-            {fairScanMissing && (
+            {offerFairScan && (
               <Pressable
                 accessibilityRole="link"
                 haptic="light"
-                onPress={() => void Linking.openURL(FAIRSCAN_FDROID_URL)}
+                onPress={() => void Linking.openURL(fairScanInstall.url)}
                 style={styles.launcherErrorAction}>
-                <Text style={styles.launcherErrorActionText}>{t('scan.fairScanInstall')}</Text>
+                <Text style={styles.launcherErrorActionText}>
+                  {fairScanInstall.store === 'play'
+                    ? t('scan.fairScanInstallPlay')
+                    : t('scan.fairScanInstallFDroid')}
+                </Text>
               </Pressable>
             )}
           </View>
@@ -852,49 +1061,74 @@ export default function ScanScreen() {
       </View>
 
       <View style={styles.launcherActions}>
-        <Pressable
-          disabled={isLaunchingSmart || isSaving || !!switchingProfileId}
-          haptic="light"
-          onPress={startScan}
-          style={[
-            styles.smartScanButton,
-            (isLaunchingSmart || isSaving || !!switchingProfileId) && styles.disabledButton,
-          ]}>
-          {isLaunchingSmart ? (
-            <ActivityIndicator color={palette.accentInk} size="small" />
-          ) : (
-            <ScanLine color={palette.accentInk} size={21} />
-          )}
-          <Text style={styles.smartScanButtonText}>
-            {isLaunchingSmart ? t('scan.opening') : t('scan.startSmart')}
-          </Text>
-        </Pressable>
-        <View style={styles.secondaryActions}>
-          <Pressable
-            disabled={isLaunchingSmart || isSaving || !!switchingProfileId}
-            onPress={openManualCamera}
-            style={styles.secondaryAction}>
-            <Camera color={palette.ink} size={19} />
-            <Text style={styles.secondaryActionText}>{t('scan.manualCamera')}</Text>
-          </Pressable>
-          <Pressable
-            disabled={isLaunchingSmart || isSaving || !!switchingProfileId}
-            onPress={pickFile}
-            style={styles.secondaryAction}>
-            {isSaving ? (
+        {handoffFailed ? (
+          <>
+            <Pressable
+              disabled={!!switchingProfileId}
+              haptic="light"
+              onPress={() => {
+                if (handoffRef.current) void depositHandoff(handoffRef.current);
+              }}
+              style={styles.smartScanButton}>
+              <RotateCcw color={palette.accentInk} size={21} />
+              <Text style={styles.smartScanButtonText}>
+                {profileConfigured ? t('scan.retryUpload') : t('scan.retryAdding')}
+              </Text>
+            </Pressable>
+            <View style={styles.secondaryActions}>
+              <Pressable onPress={discardHandoff} style={styles.secondaryAction}>
+                <X color={palette.ink} size={19} />
+                <Text numberOfLines={1} style={styles.secondaryActionText}>{t('scan.discardScan')}</Text>
+              </Pressable>
+            </View>
+          </>
+        ) : (
+          <>
+            <Pressable
+              disabled={launcherActionsDisabled}
+              haptic="light"
+              onPress={startScan}
+              style={[
+                styles.smartScanButton,
+                launcherActionsDisabled && styles.disabledButton,
+              ]}>
+              {isLaunchingSmart ? (
+                <ActivityIndicator color={palette.accentInk} size="small" />
+              ) : (
+                <ScanLine color={palette.accentInk} size={21} />
+              )}
+              <Text style={styles.smartScanButtonText}>
+                {isLaunchingSmart ? launchButtonLabel : t('scan.startSmart')}
+              </Text>
+            </Pressable>
+            <View style={styles.secondaryActions}>
+              <Pressable
+                disabled={launcherActionsDisabled}
+                onPress={openManualCamera}
+                style={styles.secondaryAction}>
+                <Camera color={palette.ink} size={19} />
+                <Text style={styles.secondaryActionText}>{t('scan.manualCamera')}</Text>
+              </Pressable>
+              <Pressable
+                disabled={launcherActionsDisabled}
+                onPress={pickFile}
+                style={styles.secondaryAction}>
+                {isSaving ? (
                   <ActivityIndicator color={palette.accentInk} size="small" />
-            ) : (
-              <Images color={palette.ink} size={19} />
-            )}
-            <Text numberOfLines={1} style={styles.secondaryActionText}>
-              {isSaving ? savingLabel : t('scan.importFile')}
-            </Text>
-          </Pressable>
-        </View>
+                ) : (
+                  <Images color={palette.ink} size={19} />
+                )}
+                <Text numberOfLines={1} style={styles.secondaryActionText}>
+                  {isSaving ? savingLabel : t('scan.importFile')}
+                </Text>
+              </Pressable>
+            </View>
+          </>
+        )}
       </View>
       <DestinationPicker
         activeProfile={activeProfile}
-        disabled={isSaving}
+        disabled={destinationLocked}
         onDismiss={() => setDestinationVisible(false)}
         onSelect={(profileId) => void selectDestination(profileId)}
         profiles={profiles}

@@ -51,6 +51,43 @@ does not report a later dismissal. Folio therefore reports only that the dialog
 opened on Android—it does not claim that the job printed or classify a later
 dismissal as success or failure.
 
+## Document scanner engines
+
+iOS always uses its built-in document scanner. On Android, Settings → Scan
+engine chooses between the bundled ML Kit scanner (Built-in) and the separate
+open-source FairScan app, through FairScan's documented, experimental
+`org.fairscan.app.action.SCAN_TO_PDF` intent:
+
+- **Built-in** is the default, also for a missing or unknown stored preference,
+  so updating Folio never changes which scanner opens. It needs Google Play
+  Services; when they are missing, the launch fails and the scan screen offers
+  FairScan instead.
+- **Automatic** (chosen explicitly) opens FairScan when it is installed and the
+  built-in scanner otherwise. If FairScan cannot be reached when the scan
+  starts, it retries once with the built-in scanner. A cancelled FairScan scan
+  or a PDF Folio refuses is reported, never repeated in another engine.
+- **FairScan** never opens another engine; the scan screen links the install
+  page instead. Store builds link Google Play, GitHub builds link F-Droid.
+
+The intent is pinned to the official `org.fairscan.app` package and resolved
+with `MATCH_DEFAULT_ONLY`. Folio accepts only a `content://org.fairscan.app.fileprovider/`
+result that arrives with a read grant, opens it while the result is delivered,
+and copies at most 250 MiB (the intake limit) into its private cache on a
+worker thread. The copy must start with a PDF header and end with a `%%EOF`
+marker; only then may a page count Android's renderer cannot read fall back to
+one page. Failures reach JavaScript as stable codes with localized copy;
+provider paths and exception text are never shown.
+
+The returned PDF goes straight to the destination that was active when the scan
+started. While a scanner is open or the PDF is being saved, the destination and
+navigation stay locked. If saving fails, the screen keeps the PDF for a retry to
+that same destination and deletes it when the person discards it or leaves.
+
+FairScan scans are not recovered after process death. If Android ends Folio's
+process while FairScan is open, or before the returned PDF is saved, the result
+is dropped and the person reopens the scanner and scans again; recovering it
+would mean saving into a destination nobody confirmed.
+
 ## Verification
 
 From the repository root:

@@ -4,13 +4,17 @@ import { Platform } from 'react-native';
 import type { ScanResult } from 'expo-document-scanner';
 
 import { createIOSScanPdf } from '@/lib/folio-ios-support-native';
+import { isFairScanAvailabilityFailure } from '@/lib/fairscan-contract';
 import {
-  FairScanUnavailableError,
-  isFairScanAvailable,
+  FairScanError,
+  getFairScanStatus,
   scanWithFairScan,
+  type FairScanDocument,
 } from '@/lib/fairscan-scanner';
 import {
   chooseScanEngine,
+  fallbackScanEngine,
+  supportsFairScan,
   type ScanEngine,
   type ScanEnginePreference,
   type ScanEngineUnavailableReason,
@@ -180,68 +184,82 @@ export type ScanLaunchResult =
   /** A finished PDF; the external engine already offered its own review. */
   | { kind: 'document'; engine: ScanEngine; file: PreparedScanFile };
 
-export async function isSmartScannerAvailable(): Promise<boolean> {
-  if (Platform.OS === 'web') return false;
-  try {
-    await import('expo-document-scanner');
-    return true;
-  } catch {
-    return false;
-  }
+export type ScanLaunchOptions = {
+  /** Called right before an engine opens, so the screen can describe it. */
+  onEngine?: (engine: ScanEngine) => void;
+};
+
+async function launchBuiltInScanner(options: ScanLaunchOptions): Promise<ScanLaunchResult> {
+  options.onEngine?.('builtin');
+  const session = await launchSmartScanner();
+  if (!session) return { kind: 'cancelled' };
+  return { kind: 'session', engine: 'builtin', session };
 }
 
 /**
  * The single entry point every scan goes through. It resolves the engine from
- * the stored preference and what this device actually offers, then returns
- * either page images for Folio's review step or a finished PDF.
+ * the stored preference and what this device offers (see `scan-engine.ts` for
+ * the rules), then returns either page images for Folio's review step or a
+ * finished PDF.
+ *
+ * Built-in availability is not probed ahead of time: whether ML Kit can run
+ * (Google Play Services) is only known when it launches, and a failure then
+ * surfaces as `SmartScannerUnavailableError`. FairScan failures surface as
+ * `FairScanError`.
  */
 export async function launchScanner(
   preference: ScanEnginePreference,
+  options: ScanLaunchOptions = {},
 ): Promise<ScanLaunchResult> {
-  const [fairScanAvailable, builtInAvailable] = await Promise.all([
-    preference === 'builtin' ? Promise.resolve(false) : isFairScanAvailable(),
-    preference === 'fairscan' ? Promise.resolve(false) : isSmartScannerAvailable(),
-  ]);
+  const fairScanStatus = supportsFairScan(Platform.OS) && preference !== 'builtin'
+    ? await getFairScanStatus()
+    : 'unsupported';
   const decision = chooseScanEngine({
     platform: Platform.OS,
     preference,
-    fairScanAvailable,
-    builtInAvailable,
+    fairScanAvailable: fairScanStatus === 'installed',
   });
 
   if (decision.engine === null) {
+    if (decision.reason === 'fairscan-not-installed') {
+      throw new FairScanError(fairScanStatus === 'bridge-missing' ? 'bridge-missing' : 'not-installed');
+    }
     throw new ScanEngineUnavailableError(
       decision.reason,
-      decision.reason === 'fairscan-not-installed'
-        ? 'FairScan is not installed on this device.'
-        : 'No document scanner is available on this device.',
+      'No document scanner is available on this device.',
     );
   }
 
-  if (decision.engine === 'fairscan') {
-    let document: Awaited<ReturnType<typeof scanWithFairScan>>;
-    try {
-      document = await scanWithFairScan();
-    } catch (error) {
-      if (error instanceof FairScanUnavailableError) {
-        throw new ScanEngineUnavailableError('fairscan-not-installed', error.message);
-      }
-      throw error;
-    }
-    if (!document) return { kind: 'cancelled' };
-    return {
-      kind: 'document',
-      engine: 'fairscan',
-      file: {
-        uri: document.uri,
-        name: scanName('pdf'),
-        mimeType: 'application/pdf',
-        pageCount: document.pageCount ?? 1,
-      },
-    };
-  }
+  if (decision.engine === 'builtin') return launchBuiltInScanner(options);
 
-  const session = await launchSmartScanner();
-  if (!session) return { kind: 'cancelled' };
-  return { kind: 'session', engine: 'builtin', session };
+  options.onEngine?.('fairscan');
+  let document: FairScanDocument | null;
+  try {
+    document = await scanWithFairScan();
+  } catch (error) {
+    const failure = error instanceof FairScanError && isFairScanAvailabilityFailure(error.reason)
+      ? 'unavailable'
+      : 'failed';
+    const fallback = fallbackScanEngine({
+      platform: Platform.OS,
+      preference,
+      attempted: 'fairscan',
+      failure,
+    });
+    if (fallback === 'builtin') return launchBuiltInScanner(options);
+    throw error;
+  }
+  if (!document) return { kind: 'cancelled' };
+  return {
+    kind: 'document',
+    engine: 'fairscan',
+    file: {
+      uri: document.uri,
+      name: scanName('pdf'),
+      mimeType: 'application/pdf',
+      // The native side only leaves this empty for a PDF that passed its
+      // header and trailer checks but that Android's renderer would not open.
+      pageCount: document.pageCount ?? 1,
+    },
+  };
 }

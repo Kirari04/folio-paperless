@@ -77,7 +77,7 @@ import {
 import { sanitizeIntakeFilename, stageIntakeBatch } from '@/lib/intake';
 import {
   DEFAULT_SCAN_ENGINE_PREFERENCE,
-  isScanEnginePreference,
+  restoreScanEnginePreference,
 } from '@/lib/scan-engine';
 import {
   clearStagedFileReference,
@@ -1760,11 +1760,12 @@ export function AppProvider({ children }: PropsWithChildren) {
           ? { ...defaultPreferences, ...savedPreferences }
           : defaultPreferences;
         // A stored preference can predate this scanner choice, or name an
-        // engine a later build removed.
-        const restoredPreferences: AppPreferences =
-          isScanEnginePreference(mergedPreferences.scanEngine)
-            ? mergedPreferences
-            : { ...mergedPreferences, scanEngine: DEFAULT_SCAN_ENGINE_PREFERENCE };
+        // engine a later build removed. Both mean the built-in scanner, so an
+        // update never changes which scanner opens.
+        const restoredPreferences: AppPreferences = {
+          ...mergedPreferences,
+          scanEngine: restoreScanEnginePreference(mergedPreferences.scanEngine),
+        };
         setRuntimeNotificationPreferences(
           restoredPreferences.processingNotifications,
           restoredPreferences.notificationPrivacy,

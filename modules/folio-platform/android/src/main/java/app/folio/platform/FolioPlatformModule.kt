@@ -17,6 +17,7 @@ import android.os.Build
 import android.util.Base64
 import androidx.annotation.RequiresApi
 import expo.modules.kotlin.Promise
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
@@ -378,9 +379,11 @@ class FolioPlatformModule : Module() {
       fairScanScanner.isAvailable(requireContext())
     }
 
+    // Starting an activity belongs on the main thread. The copy of the result
+    // runs on the scanner's own worker.
     AsyncFunction("scanWithFairScanAsync") { promise: Promise ->
       fairScanScanner.launch(appContext.currentActivity, requireContext(), promise)
-    }
+    }.runOnQueue(Queues.MAIN)
 
     OnActivityResult { _, payload ->
       fairScanScanner.handleResult(

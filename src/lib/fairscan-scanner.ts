@@ -1,8 +1,8 @@
 import { Platform } from 'react-native';
 
 import {
-  FairScanUnavailableError,
-  isFairScanUnavailableRejection,
+  FairScanError,
+  fairScanErrorFromRejection,
   parseFairScanResult,
   type FairScanDocument,
 } from '@/lib/fairscan-contract';
@@ -13,8 +13,9 @@ export {
   FAIRSCAN_INTENT_ACTION,
   FAIRSCAN_PACKAGE_NAME,
   FAIRSCAN_PLAY_URL,
-  FairScanUnavailableError,
+  FairScanError,
   type FairScanDocument,
+  type FairScanErrorReason,
 } from '@/lib/fairscan-contract';
 
 /**
@@ -22,33 +23,39 @@ export {
  * `src/lib/fairscan-contract.ts` for the contract itself and
  * `modules/folio-platform/.../FolioFairScanScanner.kt` for the native half.
  */
-export async function isFairScanAvailable(): Promise<boolean> {
-  if (Platform.OS !== 'android') return false;
+export type FairScanStatus =
+  /** Not Android: FairScan cannot exist here. */
+  | 'unsupported'
+  /** This Folio build has no FairScan bridge. */
+  | 'bridge-missing'
+  | 'installed'
+  | 'not-installed';
+
+export async function getFairScanStatus(): Promise<FairScanStatus> {
+  if (Platform.OS !== 'android') return 'unsupported';
   const native = getFolioFairScanNativeModule();
-  if (!native?.isFairScanAvailableAsync) return false;
+  if (!native?.isFairScanAvailableAsync || !native.scanWithFairScanAsync) return 'bridge-missing';
   try {
-    return await native.isFairScanAvailableAsync();
+    return (await native.isFairScanAvailableAsync()) ? 'installed' : 'not-installed';
   } catch {
     // An unreadable package list means Folio cannot promise FairScan.
-    return false;
+    return 'not-installed';
   }
 }
 
-/** Resolves to null when the person cancelled the scan inside FairScan. */
+/**
+ * Resolves to null when the person cancelled the scan inside FairScan. Every
+ * failure is a FairScanError whose message carries no provider details.
+ */
 export async function scanWithFairScan(): Promise<FairScanDocument | null> {
-  if (Platform.OS !== 'android') {
-    throw new FairScanUnavailableError('FairScan is only available on Android.');
-  }
+  if (Platform.OS !== 'android') throw new FairScanError('not-installed');
   const native = getFolioFairScanNativeModule();
-  if (!native?.scanWithFairScanAsync) {
-    throw new FairScanUnavailableError(
-      'This build of Folio does not include the FairScan scanner bridge.',
-    );
-  }
+  if (!native?.scanWithFairScanAsync) throw new FairScanError('bridge-missing');
+  let result: Awaited<ReturnType<typeof native.scanWithFairScanAsync>>;
   try {
-    return parseFairScanResult(await native.scanWithFairScanAsync());
+    result = await native.scanWithFairScanAsync();
   } catch (error) {
-    if (isFairScanUnavailableRejection(error)) throw new FairScanUnavailableError();
-    throw error;
+    throw fairScanErrorFromRejection(error);
   }
+  return parseFairScanResult(result);
 }

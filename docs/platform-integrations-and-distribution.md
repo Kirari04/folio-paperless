@@ -30,6 +30,7 @@ The TypeScript domain contracts do not grant OS permissions or bypass app authen
 | Static shortcuts | App-delegate subscriber captures cold and warm launches | Android static shortcut deep links |
 | Inbox widget | Expo WidgetKit target, no push/frequent updates | Native `AppWidgetProvider`, state/count only |
 | Share staging | App-group extension with complete-until-first-unlock protection | App-private intake staging |
+| Document scanner | Built-in VisionKit scanner | Built-in ML Kit scanner (default) or the separate FairScan app |
 | OIDC RS256 fallback | `Security.framework` verifies signatures | Java `Signature` verifies signatures |
 
 The native implementation and manual validation commands are documented in [native-platform-runtime.md](native-platform-runtime.md).

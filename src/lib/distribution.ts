@@ -13,3 +13,13 @@ export function allowsInAppApkUpdates(extra: unknown): boolean {
     && extra.folioDistribution === 'github'
     && extra.supportsInAppApkUpdates === true;
 }
+
+export type FolioDistributionChannel = 'github' | 'store';
+
+/**
+ * The channel a build was made for. Only an explicit store marker counts as a
+ * store build; anything else is treated as the GitHub (sideload) channel.
+ */
+export function folioDistributionChannel(extra: unknown): FolioDistributionChannel {
+  return isExpoExtra(extra) && extra.folioDistribution === 'store' ? 'store' : 'github';
+}

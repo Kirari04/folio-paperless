@@ -21,11 +21,13 @@ import {
   SunMoon,
   Trash2,
 } from 'lucide-react-native';
+import { useIsFocused } from '@react-navigation/native';
 import Constants from 'expo-constants';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Linking,
   Platform,
   Switch,
@@ -55,12 +57,15 @@ import {
 } from '@/context/ui-preferences-context';
 import { presentRuntimeError } from '@/i18n/error-presentation';
 import { FOLIO_RELEASES_URL } from '@/lib/app-updates';
-import { IN_APP_APK_UPDATES_ENABLED } from '@/lib/distribution-runtime';
+import { FOLIO_DISTRIBUTION_CHANNEL, IN_APP_APK_UPDATES_ENABLED } from '@/lib/distribution-runtime';
 import { useRouter } from '@/lib/router';
 import { createNativeOsSearchIndexAdapter, type NativeOsSearchEngine } from '@/lib/os-search-native-adapter';
 import { presentSyncStatus, type SyncStatusTone } from '@/lib/sync-status-presentation';
-import { FAIRSCAN_FDROID_URL, isFairScanAvailable } from '@/lib/fairscan-scanner';
+import { fairScanInstallTarget } from '@/lib/fairscan-contract';
+import { getFairScanStatus, type FairScanStatus } from '@/lib/fairscan-scanner';
 import { supportsFairScan } from '@/lib/scan-engine';
+
+const fairScanInstall = fairScanInstallTarget(FOLIO_DISTRIBUTION_CHANNEL);
 
 type OsSearchCapability = {
   supported: boolean;
@@ -126,7 +131,8 @@ export default function SettingsScreen() {
       : null
   ));
   const scanEngineChoiceAvailable = supportsFairScan(Platform.OS);
-  const [fairScanInstalled, setFairScanInstalled] = useState<boolean | null>(null);
+  const [fairScanStatus, setFairScanStatus] = useState<FairScanStatus | null>(null);
+  const focused = useIsFocused();
   const syncStatus = presentSyncStatus({
     connected: profileConfigured,
     lastSynced,
@@ -157,13 +163,40 @@ export default function SettingsScreen() {
   }, []);
 
   useEffect(() => {
-    if (!scanEngineChoiceAvailable) return;
+    // FairScan can be installed or removed while Folio is in the background,
+    // for example from the install link below, so check again on return.
+    if (!scanEngineChoiceAvailable || !focused) return;
     let active = true;
-    void isFairScanAvailable().then((available) => {
-      if (active) setFairScanInstalled(available);
+    const check = () => {
+      void getFairScanStatus().then((status) => {
+        if (active) setFairScanStatus(status);
+      });
+    };
+    check();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') check();
     });
-    return () => { active = false; };
-  }, [scanEngineChoiceAvailable]);
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, [focused, scanEngineChoiceAvailable]);
+
+  const scanEngineSubtitle = (() => {
+    if (preferences.scanEngine === 'builtin') return t('settings.scanEngineBuiltInHint');
+    if (fairScanStatus === 'bridge-missing') return t('settings.scanEngineBridgeMissing');
+    if (fairScanStatus === 'not-installed') {
+      return preferences.scanEngine === 'auto'
+        ? t('settings.scanEngineAutoMissing')
+        : t('settings.scanEngineFairScanOnlyMissing');
+    }
+    if (fairScanStatus === 'installed') {
+      return preferences.scanEngine === 'auto'
+        ? t('settings.scanEngineAutoHint')
+        : t('settings.scanEngineFairScanHint');
+    }
+    return t('settings.scanEngineSubtitle');
+  })();
 
   async function handleRefresh() {
     try {
@@ -460,25 +493,25 @@ export default function SettingsScreen() {
             icon={ScanLine}
             onChange={(value) => togglePreference('scanEngine', value)}
             options={[
+              { value: 'builtin', label: t('settings.scanEngineBuiltIn') },
               { value: 'auto', label: t('settings.scanEngineAutomatic') },
               { value: 'fairscan', label: t('settings.scanEngineFairScan') },
-              { value: 'builtin', label: t('settings.scanEngineBuiltIn') },
             ]}
-            subtitle={fairScanInstalled === false
-              ? t('settings.scanEngineFairScanMissing')
-              : t('settings.scanEngineSubtitle')}
+            subtitle={scanEngineSubtitle}
             title={t('settings.scanEngineTitle')}
             value={preferences.scanEngine}
           />
         )}
         {scanEngineChoiceAvailable
-          && fairScanInstalled === false
-          && preferences.scanEngine === 'fairscan' && (
+          && fairScanStatus === 'not-installed'
+          && preferences.scanEngine !== 'builtin' && (
           <SettingRow
             icon={ExternalLink}
-            onPress={() => void Linking.openURL(FAIRSCAN_FDROID_URL)}
-            title={t('settings.scanEngineInstallFairScan')}
-            subtitle={t('settings.scanEngineInstallFairScanSubtitle')}
+            onPress={() => void Linking.openURL(fairScanInstall.url)}
+            title={fairScanInstall.store === 'play'
+              ? t('settings.scanEngineInstallPlay')
+              : t('settings.scanEngineInstallFDroid')}
+            subtitle={t('settings.scanEngineInstallSubtitle')}
             trailing={<ChevronRight color={colors.faint} size={18} />}
           />
         )}
