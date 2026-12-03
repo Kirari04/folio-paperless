@@ -1050,6 +1050,7 @@ test('French count and noun templates read correctly for every interpolated valu
     'bulk.skipped',
     'filter.selected',
     'choice.selected',
+    'choice.applySelected',
     'inbox.remaining',
     'document.duplicateCount',
     'document.duplicatesBadge',
@@ -1060,6 +1061,7 @@ test('French count and noun templates read correctly for every interpolated valu
       `${key} pluralizes its count: ${fr[key]}`,
     );
   }
+  assert.equal(translate('fr', 'library.oneSelected'), 'Sélection : 1');
   // Gendered or article-less templates no longer depend on the noun inserted.
   assert.doesNotMatch(fr['catalogEditor.newTitle'], /^Nouveau /);
   assert.doesNotMatch(fr['metadata.resourceLoadError'], /chargés/);
