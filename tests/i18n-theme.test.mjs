@@ -8,6 +8,8 @@ import { act, create } from 'react-test-renderer';
 import { de, en } from '../src/i18n/catalogs.ts';
 import {
   formatFileSizeForLocale,
+  formatListForLocale,
+  formatNumberForLocale,
   resolveColorScheme,
   resolveSupportedLocale,
   translate,
@@ -69,9 +71,9 @@ function I18nProbe() {
 let nativeSchemeProbeRenders = 0;
 
 function NativeSchemeProbe() {
-  const { colorScheme, nativePaletteKey } = useI18n();
+  const { colorScheme } = useI18n();
   nativeSchemeProbeRenders += 1;
-  return createElement('folio-native-scheme-probe', { colorScheme, nativePaletteKey });
+  return createElement('folio-native-scheme-probe', { colorScheme });
 }
 
 function StatefulI18nHarness({ systemLocales, systemScheme }) {
@@ -145,6 +147,24 @@ test('system locale selection falls back to English and honors German preference
   assert.equal(resolveSupportedLocale('system', ['de-CH']), 'de');
   assert.equal(resolveSupportedLocale('en', ['de']), 'en');
   assert.equal(resolveSupportedLocale('de', ['en']), 'de');
+});
+
+test('native formatting stays usable when optional Intl constructors are absent', () => {
+  const NumberFormat = Intl.NumberFormat;
+  const ListFormat = Intl.ListFormat;
+  try {
+    Intl.NumberFormat = undefined;
+    Intl.ListFormat = undefined;
+    assert.equal(formatNumberForLocale(12_345.6, 'en-US'), '12345.6');
+    assert.equal(formatNumberForLocale(0.125, 'en-US', { style: 'percent' }), '12.5%');
+    assert.equal(formatListForLocale(['Alpha', 'Beta'], 'en-US'), 'Alpha, Beta');
+    assert.equal(formatFileSizeForLocale(1.5 * 1024 * 1024, 'en-US'), '1.5 MB');
+    assert.equal(formatRuntimeNumber(3), '3');
+    assert.equal(formatRuntimeList(['one', 'two']), 'one, two');
+  } finally {
+    Intl.NumberFormat = NumberFormat;
+    Intl.ListFormat = ListFormat;
+  }
 });
 
 test('representative screen copy interpolates in both supported languages', () => {
@@ -306,6 +326,34 @@ test('semantic accent surfaces retain WCAG AA text contrast in both themes', () 
   }
 });
 
+test('bright lime actions retain a stable dark foreground in both themes', async () => {
+  const homeSource = await readFile(new URL('../src/app/index.tsx', import.meta.url), 'utf8');
+  const accentInk = '#111713';
+
+  for (const mode of ['light', 'dark']) {
+    assert.ok(
+      contrast(accentInk, themeHex[mode].lime) >= 4.5,
+      `${mode} on-accent text must retain 4.5:1 contrast on lime`,
+    );
+  }
+
+  assert.match(homeSource, /inboxPillText:\s*\{\s*color: palette\.accentInk/);
+  assert.match(homeSource, /onAccentTitle:\s*\{\s*color: palette\.accentInk/);
+  assert.match(homeSource, /onAccentSubtitle:\s*\{\s*color: palette\.accentInk/);
+  assert.match(homeSource, /<Sparkles color=\{palette\.accentInk\}/);
+});
+
+test('library header adapts before compact Android content can overflow', async () => {
+  const documentsSource = await readFile(new URL('../src/app/documents.tsx', import.meta.url), 'utf8');
+
+  assert.match(documentsSource, /const compactHeader = width < 600;/);
+  assert.match(documentsSource, /style=\{\[styles\.header, compactHeader && styles\.headerCompact\]\}/);
+  assert.match(documentsSource, /headerCompact:\s*\{[\s\S]*?flexDirection: 'column'/);
+  assert.match(documentsSource, /headerToolsCompact:\s*\{[\s\S]*?justifyContent: 'flex-end'/);
+  assert.match(documentsSource, /accessibilityLabel=\{t\('library\.searchLabel'\)\}\s*numberOfLines=\{1\}/);
+  assert.match(documentsSource, /searchInput:\s*\{[\s\S]*?minWidth: 0/);
+});
+
 test('semantic application surfaces, statuses, and control boundaries retain AA contrast', () => {
   for (const mode of ['light', 'dark']) {
     for (const surface of ['canvas', 'paper', 'paperStrong']) {
@@ -327,10 +375,11 @@ test('semantic application surfaces, statuses, and control boundaries retain AA 
 test('Android semantic colors have exact light and night resources', async () => {
   const integrations = require('../plugins/withFolioPlatformIntegrations.js');
   const themeSource = await readFile(new URL('../src/constants/theme.ts', import.meta.url), 'utf8');
-  assert.match(
-    themeSource,
-    /const resource = `@color\/folio_\$\{name\.replaceAll\('-', '_'\)\}`;[\s\S]*PlatformColor\(resource\)/,
-  );
+  assert.match(themeSource, /return PlatformColor\([\s\S]*'@color\/folio_light_'/);
+  assert.match(themeSource, /androidSemanticColorCache = new WeakMap/);
+  assert.match(themeSource, /export function createThemedStyleSheet<[\s\S]*const proxied = new Proxy\(created/);
+  assert.match(themeSource, /export function useThemedStyles<[\s\S]*androidStyleSheetCache\.get\(styles\)\?\.\[colorScheme\]/);
+  assert.doesNotMatch(themeSource, /color\.resource_paths\s*=/);
   assert.doesNotMatch(themeSource, /\?(?:android:)?attr\//);
 
   for (const mode of ['light', 'dark']) {
@@ -498,7 +547,7 @@ test('Android widget resources have complete English and German label parity', a
   const [english, german] = await Promise.all(paths.map((path) => readFile(path, 'utf8')));
   const names = (source) => [...source.matchAll(/<string name="([^"]+)"/g)].map((match) => match[1]).sort();
   assert.deepEqual(names(german), names(english));
-  assert.match(german, /Gesperrt/);
+  assert.match(german, /Entsperren/);
   assert.match(german, /Schnellscan/);
 });
 
@@ -514,6 +563,44 @@ test('Android widget copy remains visible under large text and longer translatio
     assert.match(field, /android:maxLines="2"/);
     assert.doesNotMatch(field, /android:maxLines="1"/);
   }
+  assert.match(layout, /android:id="@\+id\/folio_widget_inbox_action"/);
+  assert.match(layout, /android:id="@\+id\/folio_widget_scan_action"/);
+  assert.match(layout, /android:background="@drawable\/folio_widget_scan_background"/);
+  assert.match(layout, /android:layout_height="52dp"/);
+});
+
+test('Android widget provides separate Inbox and Quick Scan actions', async () => {
+  const provider = await readFile(
+    new URL(
+      '../modules/folio-platform/android/src/main/java/app/folio/platform/FolioInboxWidgetProvider.kt',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  assert.match(provider, /WIDGET_INBOX_ROUTE = "folio-paperless:\/\/inbox"/);
+  assert.match(provider, /WIDGET_QUICK_SCAN_ROUTE = "folio-paperless:\/\/scan"/);
+  assert.match(
+    provider,
+    /setOnClickPendingIntent\(R\.id\.folio_widget_inbox_action, inboxIntent\)/,
+  );
+  assert.match(
+    provider,
+    /setOnClickPendingIntent\(R\.id\.folio_widget_scan_action, scanIntent\)/,
+  );
+});
+
+test('settings storage rows present explicit actions instead of navigation affordances', async () => {
+  const source = await readFile(new URL('../src/app/settings.tsx', import.meta.url), 'utf8');
+  assert.match(source, /actionLabel=\{t\('settings\.clearCacheAction'\)\}/);
+  assert.match(source, /actionLabel=\{t\('common\.remove'\)\}/);
+  const storageAction = source.match(
+    /function StorageAction[\s\S]*?function UpdateStatusTrailing/,
+  )?.[0] ?? '';
+  assert.match(storageAction, /accessibilityState=\{\{ busy: loading, disabled \}\}/);
+  assert.match(storageAction, /styles\.storageActionAffordance/);
+  assert.doesNotMatch(storageAction, /<ChevronRight/);
+  assert.equal(en['settings.clearCacheAction'], 'Clear now');
+  assert.equal(de['settings.clearCacheAction'], 'Jetzt leeren');
 });
 
 test('native shortcut and widget metadata have complete English and German catalogs', async () => {
@@ -658,14 +745,13 @@ test('stored appearance and locale are the first visible provider render before 
   assert.match(appSource, /if \(ready\) SplashScreen\.hide\(\)/);
 });
 
-test('Android palette remount follows the resolved applied scheme for explicit preferences', async () => {
+test('Android palette follows the resolved scheme without remounting the presentation tree', async () => {
   const setAppearance = async () => {};
   const setLanguage = async () => {};
   const child = createElement(NativeSchemeProbe);
   const renderProvider = (settings) => createElement(
     I18nRenderProvider,
     {
-      nativePaletteRemountEnabled: true,
       ready: true,
       settings,
       setAppearance,
@@ -683,43 +769,51 @@ test('Android palette remount follows the resolved applied scheme for explicit p
   });
   assert.equal(nativeSchemeProbeRenders, 1);
   assert.equal(renderer.root.findByType('folio-native-scheme-probe').props.colorScheme, 'dark');
-  assert.equal(
-    renderer.root.findByType('folio-native-scheme-probe').props.nativePaletteKey,
-    'dark',
-  );
 
   await act(async () => {
     renderer.update(renderProvider({ appearance: 'light', language: 'system' }));
   });
   assert.equal(nativeSchemeProbeRenders, 2);
   assert.equal(renderer.root.findByType('folio-native-scheme-probe').props.colorScheme, 'light');
-  assert.equal(
-    renderer.root.findByType('folio-native-scheme-probe').props.nativePaletteKey,
-    'light',
-  );
   await act(async () => renderer.unmount());
 
   const appSource = await readFile(
     new URL('../src/App.tsx', import.meta.url),
     'utf8',
   );
-  assert.match(appSource, /key=\{nativePaletteKey\}/);
-  assert.equal(appSource.match(/key=\{nativePaletteKey\}/g)?.length, 1);
+  assert.doesNotMatch(appSource, /nativePaletteKey/);
+  assert.doesNotMatch(appSource, /key=\{(?:colorScheme|nativePalette)/);
+  assert.match(appSource, /pathname === '\/settings'[\s\S]*\? 'reactive'[\s\S]*<Screen key=\{`\$\{pathname\}:\$\{mountedScheme\}`\}/);
 });
 
-test('explicit appearance applies natively before publication and restores on persistence failure', async () => {
+test('explicit appearance publishes before native work and restores on transition failure', async () => {
   const previous = { appearance: 'dark', language: 'system' };
   const next = { appearance: 'light', language: 'system' };
   const events = [];
+  let resumePresentation;
 
-  await commitNativeAppearanceTransition({
+  const transition = commitNativeAppearanceTransition({
     previous,
     next,
     applyNative: async (settings) => events.push(`apply:${settings.appearance}`),
     publish: (settings) => events.push(`publish:${settings.appearance}`),
     persist: async (settings) => events.push(`persist:${settings.appearance}`),
+    yieldToPresentation: () => {
+      events.push('yield:presentation');
+      return new Promise((resolve) => {
+        resumePresentation = resolve;
+      });
+    },
   });
-  assert.deepEqual(events, ['apply:light', 'publish:light', 'persist:light']);
+  assert.deepEqual(events, ['publish:light', 'yield:presentation']);
+  resumePresentation();
+  await transition;
+  assert.deepEqual(events, [
+    'publish:light',
+    'yield:presentation',
+    'apply:light',
+    'persist:light',
+  ]);
 
   events.length = 0;
   const persistenceError = new Error('protected storage failed');
@@ -737,8 +831,8 @@ test('explicit appearance applies natively before publication and restores on pe
     persistenceError,
   );
   assert.deepEqual(events, [
-    'apply:light',
     'publish:light',
+    'apply:light',
     'persist:light',
     'apply:dark',
     'publish:dark',
@@ -760,19 +854,21 @@ test('explicit appearance applies natively before publication and restores on pe
   assert.match(
     providerSource,
     /Appearance\.addChangeListener\([\s\S]*Appearance\.setColorScheme\(requestedScheme\)/,
-    'Android must await its configuration-change signal before publishing a new palette',
+    'Android must still await its configuration-change signal before resolving the transition',
   );
   assert.match(
     themeSource,
     /resource\.replace\('@color\/folio_', `@color\/folio_\$\{colorScheme\}_`\)/,
-    'Android semantic colors must use explicit scheme resources to bypass stale Fabric contexts',
+    'Android semantic colors must cache explicit resources without mutating frozen values',
   );
+  assert.doesNotMatch(themeSource, /\.resource_paths\s*=/);
   assert.match(
     providerSource,
     /const colorScheme = resolveColorScheme[\s\S]*prepareAndroidSemanticColors\(colorScheme\)/,
     'the cache-buster must run before the presentation tree receives the resolved scheme',
   );
   assert.match(providerSource, /commitNativeAppearanceTransition\(\{[\s\S]*publish: setHydratedSettings/);
+  assert.match(providerSource, /yieldToPresentation: yieldToPresentationFrame/);
 });
 
 test('file sizes use locale-aware decimal separators', () => {

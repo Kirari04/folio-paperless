@@ -17,6 +17,7 @@ import {
   Tag,
   Trash2,
   UserRound,
+  X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -26,7 +27,6 @@ import {
   BackHandler,
   Easing,
   Share,
-  StyleSheet,
   Text,
   View,
   type ColorValue,
@@ -38,7 +38,6 @@ import { ChoiceSheet } from '@/components/choice-sheet';
 import { DocumentDeepSections } from '@/components/document-deep-sections';
 import {
   DocumentFileActions,
-  type DocumentFileActionIntent,
   type RepresentationPreviewRequest,
 } from '@/components/document-file-actions';
 import { DocumentPaperless3Workspace } from '@/components/document-paperless3-workspace';
@@ -52,20 +51,26 @@ import {
   hapticFeedback,
   useReducedMotion,
 } from '@/components/motion';
-import { fonts, maxContentWidth, palette, radii, shadows } from '@/constants/theme';
+import { createThemedStyleSheet, fonts, maxContentWidth, palette, radii, shadows } from '@/constants/theme';
 import { useApp, useDocumentDetail } from '@/context/app-context';
 import { useI18n } from '@/i18n';
 import { presentRuntimeError, presentRuntimeMessage } from '@/i18n/error-presentation';
+import {
+  loadRepresentationPreference,
+} from '@/lib/document-production';
 import {
   findRoutedDocument,
   isPendingDocument,
   taskIdFromPlaceholderId,
 } from '@/lib/document-routing';
+import { taskCancellationMeaning } from '@/lib/task-policy';
+import { resolvePreferredCachedPreviewSource } from '@/lib/offline-preview-policy';
 import {
   getPaperlessDocumentUrl,
   paperlessCredentialFileHeaders,
   usesNativeMutualTls,
 } from '@/lib/paperless';
+import { createPlatformStringStore } from '@/lib/platform-storage';
 import { useLocalSearchParams, useRouter } from '@/lib/router';
 import { isValidIsoDate } from '@/lib/validation';
 import { deriveSearchablePdfPages } from '@/lib/viewer-search';
@@ -86,6 +91,7 @@ type DocumentDetailScreenProps = {
 
 const credentialBindingGenerations = new WeakMap<PaperlessCredentials, number>();
 let nextCredentialBindingGeneration = 1;
+const detailRepresentationPreferenceStore = createPlatformStringStore();
 
 function credentialBindingGeneration(credentials: PaperlessCredentials | null) {
   if (!credentials) return 0;
@@ -119,8 +125,10 @@ function ProfileBoundDocumentDetailScreen({
   const insets = useSafeAreaInsets();
   const {
     documents,
+    tasks,
     credentials,
     activeProfile,
+    syncState,
     catalog,
     creationCapabilities,
     isSyncing,
@@ -130,8 +138,11 @@ function ProfileBoundDocumentDetailScreen({
     deleteDocument,
     reprocessDocument,
     retryDocumentProcessing,
+    cancelTask,
     refresh,
     resolveDocumentId,
+    resolveOfflineDocument,
+    saveDocument: saveDocumentFile,
     shareDocument: shareDocumentFile,
   } = useApp();
   const resolvedId = resolveDocumentId(requestedId);
@@ -147,6 +158,12 @@ function ProfileBoundDocumentDetailScreen({
     || credentials.profileId === activeProfile?.id;
   const activeCredentials = credentialsMatchActiveProfile ? credentials : null;
   const requestedTaskId = taskIdFromPlaceholderId(requestedId);
+  const pendingTask = requestedTaskId
+    ? tasks.find((task) => task.id === requestedTaskId)
+    : undefined;
+  const pendingTaskCancellationIsLocal = pendingTask
+    ? taskCancellationMeaning(pendingTask) === 'local'
+    : false;
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(document?.title || '');
   const [created, setCreated] = useState(document?.created || '');
@@ -155,7 +172,7 @@ function ProfileBoundDocumentDetailScreen({
   const [previewFailed, setPreviewFailed] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewRequest, setPreviewRequest] = useState<RepresentationPreviewRequest | null>(null);
-  const [fileActions, setFileActions] = useState<DocumentFileActionIntent | null>(null);
+  const [fileActionsOpen, setFileActionsOpen] = useState(false);
   const [paperlessToolsOpen, setPaperlessToolsOpen] = useState(false);
   const [picker, setPicker] = useState<PickerKind>(null);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -312,7 +329,7 @@ function ProfileBoundDocumentDetailScreen({
     setPreviewFailed(false);
     setPreviewOpen(false);
     setPreviewRequest(null);
-    setFileActions(null);
+    setFileActionsOpen(false);
     setPaperlessToolsOpen(false);
     setPicker(null);
     setMoreOpen(false);
@@ -366,6 +383,65 @@ function ProfileBoundDocumentDetailScreen({
     } finally {
       setBusyAction(null);
     }
+  }
+
+  async function downloadDocument() {
+    if (!document?.remoteId) return;
+    setBusyAction('download');
+    try {
+      await saveDocumentFile(
+        document.id,
+        typeof selectedVersionId === 'number' ? selectedVersionId : undefined,
+      );
+    } catch (error) {
+      showToast(presentRuntimeError(error, t('detail.downloadError')), true);
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function openDocumentPreview() {
+    let request: RepresentationPreviewRequest | null = null;
+    if (
+      previewVersionId === undefined
+      && syncState !== 'current'
+      && activeProfile
+      && document
+    ) {
+      const [archive, original, preference] = await Promise.all([
+        resolveOfflineDocument(document.id, 'archive').catch(() => null),
+        resolveOfflineDocument(document.id, 'original').catch(() => null),
+        loadRepresentationPreference(detailRepresentationPreferenceStore),
+      ]);
+      const cached = resolvePreferredCachedPreviewSource({
+        documentId: document.id,
+        expectedProfileId: activeProfile.id,
+        files: { archive, original },
+        filenames: {
+          archive: `${title || `document-${document.remoteId || document.id}`}.pdf`,
+          original: document.originalFileName,
+        },
+        mimeTypes: {
+          archive: 'application/pdf',
+          original: document.mimeType,
+        },
+        preference,
+      });
+      if (cached) {
+        request = {
+          checksum: null,
+          filename: cached.filename,
+          mimeType: cached.mimeType,
+          offline: true,
+          representation: cached.representation,
+          size: cached.byteSize,
+          uri: cached.uri,
+        };
+      }
+    }
+    setPreviewRequest(request);
+    setPreviewFailed(false);
+    setPreviewOpen(true);
   }
 
   async function saveTitle(nextValue: string) {
@@ -478,6 +554,35 @@ function ProfileBoundDocumentDetailScreen({
     } finally {
       setBusyAction(null);
     }
+  }
+
+  function confirmPendingTaskCancellation() {
+    if (!requestedTaskId) return;
+    const stopsTracking = !pendingTaskCancellationIsLocal;
+    Alert.alert(
+      t(stopsTracking ? 'tasks.stopTrackingTitle' : 'tasks.cancelQueuedTitle'),
+      t(stopsTracking ? 'tasks.stopTrackingBody' : 'tasks.cancelQueuedBody'),
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: t(stopsTracking ? 'tasks.stopTracking' : 'tasks.cancel'),
+          style: 'destructive',
+          onPress: () => {
+            setBusyAction('processing-cancel');
+            void cancelTask(pendingTask?.id ?? requestedTaskId)
+              .then(async () => {
+                await hapticFeedback('confirm');
+                router.replace('/inbox');
+              })
+              .catch(async (error) => {
+                showToast(presentRuntimeError(error, t('tasks.actionError')), true);
+                await hapticFeedback('error');
+              })
+              .finally(() => setBusyAction(null));
+          },
+        },
+      ],
+    );
   }
 
   function confirmDelete() {
@@ -599,7 +704,7 @@ function ProfileBoundDocumentDetailScreen({
               {processingFailed && (
                 <Pressable
                   accessibilityLabel={t('detail.checkStatus', { title: document.title })}
-                  disabled={busyAction === 'processing-refresh'}
+                  disabled={busyAction !== null}
                   onPress={checkProcessing}
                   style={styles.processingRetry}>
                   {busyAction === 'processing-refresh' ? (
@@ -609,6 +714,29 @@ function ProfileBoundDocumentDetailScreen({
                   )}
                   <Text style={styles.processingRetryText}>
                     {busyAction === 'processing-refresh' ? t('detail.checking') : t('detail.checkAgain')}
+                  </Text>
+                </Pressable>
+              )}
+
+              {!!requestedTaskId && (
+                <Pressable
+                  accessibilityLabel={
+                    pendingTaskCancellationIsLocal
+                      ? t('tasks.cancel')
+                      : t('tasks.stopTracking')
+                  }
+                  disabled={busyAction !== null}
+                  onPress={confirmPendingTaskCancellation}
+                  style={styles.processingStopTracking}>
+                  {busyAction === 'processing-cancel' ? (
+                    <ActivityIndicator color={palette.danger} size="small" />
+                  ) : (
+                    <X color={palette.danger} size={18} />
+                  )}
+                  <Text style={styles.processingStopTrackingText}>
+                    {pendingTaskCancellationIsLocal
+                      ? t('tasks.cancel')
+                      : t('tasks.stopTracking')}
                   </Text>
                 </Pressable>
               )}
@@ -679,6 +807,19 @@ function ProfileBoundDocumentDetailScreen({
 
       {moreOpen && (
         <View style={[styles.moreMenu, { top: insets.top + 51 }]}>
+          <Pressable
+            disabled={!document.remoteId}
+            onPress={() => {
+              setMoreOpen(false);
+              setFileActionsOpen(true);
+            }}
+            style={styles.moreAction}>
+            <FolderArchive color={palette.ink} size={17} />
+            <View style={styles.moreCopy}>
+              <Text style={styles.moreLabel}>{t('detail.fileOptions')}</Text>
+              <Text style={styles.moreMeta}>{t('detail.fileOptionsCopy')}</Text>
+            </View>
+          </Pressable>
           <Pressable disabled={!document.remoteId} onPress={reprocess} style={styles.moreAction}>
             <RefreshCw color={palette.ink} size={17} />
             <View style={styles.moreCopy}>
@@ -721,7 +862,7 @@ function ProfileBoundDocumentDetailScreen({
             accessibilityLabel={t('detail.openPreviewOf', { title: document.title })}
             disabled={!canOpenPreview}
             haptic="medium"
-            onPress={() => setFileActions('manage')}
+            onPress={openDocumentPreview}
             pressedScale={0.99}
             style={[styles.previewBackground, { backgroundColor: document.color }]}>
             {previewReady && !!activeCredentials && !!document.remoteId && !previewFailed
@@ -795,14 +936,14 @@ function ProfileBoundDocumentDetailScreen({
               icon={Share2}
               label={t('detail.share')}
               loading={busyAction === 'share'}
-              onPress={() => document.remoteId ? setFileActions('share') : void shareDocument()}
+              onPress={() => void shareDocument()}
             />
             <DocumentAction
               disabled={!document.remoteId}
               icon={Download}
               label={t('detail.download')}
               loading={busyAction === 'download'}
-              onPress={() => setFileActions('save')}
+              onPress={() => void downloadDocument()}
             />
             <DocumentAction
               disabled={document.canEdit === false}
@@ -1056,12 +1197,11 @@ function ProfileBoundDocumentDetailScreen({
         />
       )}
 
-      {!!activeCredentials && !!document.remoteId && !!fileActions && (
+      {!!activeCredentials && !!document.remoteId && fileActionsOpen && (
         <DocumentFileActions
           credentials={activeCredentials}
           document={document}
-          intent={fileActions}
-          onClose={() => setFileActions(null)}
+          onClose={() => setFileActionsOpen(false)}
           onOpenPreview={(request) => {
             setPreviewRequest(request);
             setPreviewFailed(false);
@@ -1162,7 +1302,7 @@ function DetailRow({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = createThemedStyleSheet({
   root: {
     flex: 1,
     backgroundColor: palette.canvas,
@@ -1367,6 +1507,24 @@ const styles = StyleSheet.create({
   },
   processingRetryText: {
     color: palette.accentInk,
+    fontFamily: fonts.sans,
+    fontSize: 13,
+    fontWeight: '900',
+  },
+  processingStopTracking: {
+    minHeight: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 9,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: palette.danger,
+    backgroundColor: palette.dangerSurface,
+    marginTop: 12,
+  },
+  processingStopTrackingText: {
+    color: palette.danger,
     fontFamily: fonts.sans,
     fontSize: 13,
     fontWeight: '900',

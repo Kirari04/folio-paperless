@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.3.5](https://github.com/Kirari04/folio-paperless/compare/v0.3.4...v0.3.5) (2026-08-13)
+
+
+### Bug Fixes
+
+* **uploads:** recover unavailable processing tasks ([#45](https://github.com/Kirari04/folio-paperless/issues/45)) ([83aab31](https://github.com/Kirari04/folio-paperless/commit/83aab31e98b0d9dd7766592e17ae8de24e8e59c6))
+
+## [0.3.4](https://github.com/Kirari04/folio-paperless/compare/v0.3.3...v0.3.4) (2026-08-13)
+
+
+### Bug Fixes
+
+* **android:** improve compact layout and dark contrast ([#43](https://github.com/Kirari04/folio-paperless/issues/43)) ([22c58c1](https://github.com/Kirari04/folio-paperless/commit/22c58c172fb213aa92e153e1f6b600eaef811938))
+
+## [0.3.3](https://github.com/Kirari04/folio-paperless/compare/v0.3.2...v0.3.3) (2026-08-06)
+
+
+### Bug Fixes
+
+* stabilize document files and background tasks ([#39](https://github.com/Kirari04/folio-paperless/issues/39)) ([4c2e0fb](https://github.com/Kirari04/folio-paperless/commit/4c2e0fbdca95577bb6a2f5a16c8d461a18040b18))
+
+## [0.3.2](https://github.com/Kirari04/folio-paperless/compare/v0.3.1...v0.3.2) (2026-08-06)
+
+
+### Bug Fixes
+
+* polish theme, updates, and document actions ([#37](https://github.com/Kirari04/folio-paperless/issues/37)) ([d14af06](https://github.com/Kirari04/folio-paperless/commit/d14af064e72cc458915c8523e5b11f842ea007f1))
+
+## [0.3.1](https://github.com/Kirari04/folio-paperless/compare/v0.3.0...v0.3.1) (2026-08-03)
+
+
+### Bug Fixes
+
+* **auth:** recover biometric unlock after resume ([4debda6](https://github.com/Kirari04/folio-paperless/commit/4debda6b129fdbf8ecf57652940ae1b5826c7516))
+
 ## [0.3.0](https://github.com/Kirari04/folio-paperless/compare/v0.2.0...v0.3.0) (2026-08-03)
 
 

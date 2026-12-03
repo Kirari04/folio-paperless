@@ -11,7 +11,7 @@ import {
   UserRound,
 } from 'lucide-react-native';
 import { useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Text, TextInput, View } from 'react-native';
 
 import { AppShell } from '@/components/app-shell';
 import { MotionPressable as Pressable, hapticFeedback } from '@/components/motion';
@@ -19,7 +19,7 @@ import { DocumentCard } from '@/components/document-card';
 import { FolioLogo } from '@/components/folio-logo';
 import { PaperThumbnail } from '@/components/paper-thumbnail';
 import { SectionHeading } from '@/components/section-heading';
-import { fonts, palette, radii, shadows } from '@/constants/theme';
+import { createThemedStyleSheet, fonts, palette, radii, shadows } from '@/constants/theme';
 import { useApp } from '@/context/app-context';
 import { useI18n } from '@/context/ui-preferences-context';
 import { presentRuntimeError } from '@/i18n/error-presentation';
@@ -168,7 +168,7 @@ export default function HomeScreen() {
           style={styles.inboxCard}>
           <View style={styles.inboxCopy}>
             <View style={styles.inboxPill}>
-              <Sparkles color={palette.ink} size={13} />
+              <Sparkles color={palette.accentInk} size={13} />
               <Text style={styles.inboxPillText}>{t('home.smartInbox')}</Text>
             </View>
             <Text style={styles.inboxTitle}>
@@ -220,10 +220,10 @@ export default function HomeScreen() {
             <Camera color={palette.lime} size={21} />
           </View>
           <View style={styles.quickText}>
-            <Text style={styles.quickTitle}>{t('home.scanPaper')}</Text>
-            <Text style={styles.quickSubtitle}>{t('home.scanSubtitle')}</Text>
+            <Text style={[styles.quickTitle, styles.onAccentTitle]}>{t('home.scanPaper')}</Text>
+            <Text style={[styles.quickSubtitle, styles.onAccentSubtitle]}>{t('home.scanSubtitle')}</Text>
           </View>
-          <ArrowRight color={palette.ink} size={18} />
+          <ArrowRight color={palette.accentInk} size={18} />
         </Pressable>
 
         <Pressable
@@ -310,7 +310,7 @@ export default function HomeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = createThemedStyleSheet({
   taskCenterCard: {
     minHeight: 68,
     flexDirection: 'row',
@@ -472,7 +472,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
   },
   inboxPillText: {
-    color: palette.ink,
+    color: palette.accentInk,
     fontFamily: fonts.sans,
     fontSize: 9,
     fontWeight: '900',
@@ -570,6 +570,13 @@ const styles = StyleSheet.create({
     fontFamily: fonts.sans,
     fontSize: 12,
     marginTop: 2,
+  },
+  onAccentTitle: {
+    color: palette.accentInk,
+  },
+  onAccentSubtitle: {
+    color: palette.accentInk,
+    opacity: 0.72,
   },
   statsCard: {
     marginTop: 12,

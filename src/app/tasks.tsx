@@ -9,11 +9,11 @@ import {
   X,
 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MotionPressable as Pressable, hapticFeedback } from '@/components/motion';
-import { fonts, palette, radii, shadows } from '@/constants/theme';
+import { createThemedStyleSheet, fonts, palette, radii, shadows } from '@/constants/theme';
 import { useApp } from '@/context/app-context';
 import { useI18n, type TranslationKey } from '@/i18n';
 import { presentRuntimeError, presentRuntimeMessage } from '@/i18n/error-presentation';
@@ -23,6 +23,7 @@ import {
   summarizeBulkOutcomes,
   taskCancellationMeaning,
 } from '@/lib/task-policy';
+import { taskResultRouteId } from '@/lib/task-center';
 import { useRouter } from '@/lib/router';
 import type { PersistentTask } from '@/types/tasks';
 
@@ -196,6 +197,7 @@ export default function TaskCenterScreen() {
           const bulkSummary = task.result?.bulkOutcomes
             ? summarizeBulkOutcomes(task.result.bulkOutcomes)
             : null;
+          const resultRouteId = taskResultRouteId(task);
           return (
             <View key={task.id} style={styles.taskCard}>
               <View style={styles.taskTop}>
@@ -280,8 +282,8 @@ export default function TaskCenterScreen() {
                     <Text style={styles.reviewText}>{t('tasks.resubmitUncertainAction')}</Text>
                   </Pressable>
                 )}
-                {!!task.result?.routeDocumentId && (
-                  <Pressable onPress={() => router.push({ pathname: '/document/[id]', params: { id: task.result!.routeDocumentId } })} style={styles.actionButton}>
+                {!!resultRouteId && (
+                  <Pressable onPress={() => router.push({ pathname: '/document/[id]', params: { id: resultRouteId } })} style={styles.actionButton}>
                     <Text style={styles.actionText}>{t('tasks.openResult')}</Text>
                   </Pressable>
                 )}
@@ -322,7 +324,7 @@ export default function TaskCenterScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = createThemedStyleSheet({
   root: { flex: 1, backgroundColor: palette.canvas },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingVertical: 14 },
   headerCopy: { flex: 1 },
