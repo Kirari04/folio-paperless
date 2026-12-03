@@ -768,7 +768,7 @@ const DocumentsScreen = memo(function DocumentsScreen({
     if (values.length !== options.length) throw new Error(t('library.selectedMissing'));
     if (request.kind === 'tags') {
       if (!values.length && request.mode !== 'replace') {
-        throw new Error(t('library.chooseTag', { mode: request.mode }));
+        throw new Error(t(request.mode === 'remove' ? 'library.chooseTagRemove' : 'library.chooseTagAdd'));
       }
       const operation: PaperlessBulkOperation = { kind: 'tags', mode: request.mode, tagIds: values };
       if (request.mode === 'replace') {
