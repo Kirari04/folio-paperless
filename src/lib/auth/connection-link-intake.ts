@@ -92,7 +92,7 @@ export function profileSheetPresentation(input: {
   locked: boolean;
   externalFlowInFlight: boolean;
 }): 'visible' | 'covered' | 'hidden' {
-  if (input.appActive) return input.locked ? 'hidden' : 'visible';
+  if (input.appActive && !input.locked) return 'visible';
   return input.externalFlowInFlight ? 'covered' : 'hidden';
 }
 

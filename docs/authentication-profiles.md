@@ -74,10 +74,10 @@ opens directly. When a manual or prefilled draft, an edit, a connection test, or
 form is left untouched and a "New connection link" prompt names the link's server and offers **Use
 link** or **Ignore link**; **Use link** stays disabled until a running test or save finishes.
 Replacing the form, cancelling it, or closing the sheet discards any prepared but unsaved
-connection test. The profile sheet hides behind the biometric lock and the background privacy
-curtain. While Folio is inactive during OIDC sign-in, OIDC sign-out, or certificate selection,
-the presentation window stays open with an opaque cover so the browser or picker can finish.
-The draft reappears when Folio is active and unlocked.
+connection test. The profile sheet hides while Folio is inactive or locked. During OIDC sign-in,
+OIDC sign-out, or certificate selection, Folio keeps only an opaque cover in the modal window
+when inactive or locked so the browser or picker can finish. The draft reappears when Folio is
+active and unlocked.
 
 Examples:
 

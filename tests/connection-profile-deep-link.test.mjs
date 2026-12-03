@@ -631,7 +631,7 @@ test('inactive profile sheets expose no content and preserve external presenters
     [true, false, false, 'visible'],
     [true, false, true, 'visible'],
     [true, true, false, 'hidden'],
-    [true, true, true, 'hidden'],
+    [true, true, true, 'covered'], // keep the browser presenter through a biometric relock
     [false, false, false, 'hidden'],
     [false, true, false, 'hidden'],
     [false, false, true, 'covered'],
