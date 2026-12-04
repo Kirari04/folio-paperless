@@ -298,7 +298,11 @@ type ImportFile = {
   textContent?: string;
 };
 
-type ImportDocumentOptions = {
+type IntakeRejectionOptions = {
+  recordFullyRejectedBatch?: boolean;
+};
+
+type ImportDocumentOptions = IntakeRejectionOptions & {
   onProgress?: (progress: number) => void;
   metadata?: UploadMetadataDraft;
   presetId?: string;
@@ -395,7 +399,11 @@ type AppContextValue = {
   ) => Promise<void>;
   importDocument: (file: ImportFile, options?: ImportDocumentOptions) => Promise<void>;
   importDocuments: (files: ImportFile[], options?: ImportDocumentOptions) => Promise<AppIntakeBatchResult>;
-  prepareDocuments: (files: ImportFile[], source?: IntakeSource) => Promise<AppIntakeBatchResult>;
+  prepareDocuments: (
+    files: ImportFile[],
+    source?: IntakeSource,
+    options?: IntakeRejectionOptions,
+  ) => Promise<AppIntakeBatchResult>;
   dismissIntakeRejectionBatch: (batchId: string) => void;
   updateUploadTask: (taskId: string, metadata: UploadMetadataDraft, presetId?: string) => Promise<void>;
   submitUploadTasks: (taskIds: string[]) => Promise<void>;
@@ -3246,6 +3254,9 @@ export function AppProvider({ children }: PropsWithChildren) {
           source: options.source ?? 'picker',
         },
       );
+      if (options.recordFullyRejectedBatch === false && !staged.accepted.length) {
+        return staged;
+      }
       const selectedPreset = options.presetId
         ? uploadPresets.find((preset) => preset.id === options.presetId && preset.profileId === profileId)
         : undefined;
@@ -3361,12 +3372,13 @@ export function AppProvider({ children }: PropsWithChildren) {
   );
 
   const prepareDocuments = useCallback(
-    async (files: ImportFile[], source: IntakeSource = 'picker') => {
+    async (files: ImportFile[], source: IntakeSource = 'picker', options?: IntakeRejectionOptions) => {
       const profileId = credentials?.profileId ?? activeProfileIdRef.current;
       const preset = profileId
         ? defaultPresetForSource(uploadPresets, profileId, source)
         : undefined;
       return importDocuments(files, {
+        ...options,
         source,
         deferSubmission: true,
         presetId: preset?.id,
