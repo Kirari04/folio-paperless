@@ -27,6 +27,111 @@ Development profiles created by the earlier OIDC implementation may still contai
 
 On web, Folio intentionally exposes API-token profiles only. Browser redirects, CORS, browser-managed TLS, and the lack of an OS credential store make the other flows misleading without a trusted backend. Production authentication support targets the native Android and iOS builds.
 
+## Prefilling a profile from a connection link
+
+An administrator, or whoever set up the household server, can hand out a link or a QR code that
+fills the add-profile form instead of dictating a URL, an issuer, and a client ID. The link is
+public configuration only, and it is a shortcut through typing, never through consent.
+
+```text
+folio-paperless://connect?server=<url>[&auth=token|password|oidc][&name=<label>]
+                         [&issuer=<url>&client_id=<id>][&scopes=<list>]
+```
+
+| Parameter   | Required                | Meaning                                                              |
+| ----------- | ----------------------- | -------------------------------------------------------------------- |
+| `server`    | yes                     | Paperless base URL, subpath included. Normalized like a typed URL.   |
+| `auth`      | no, defaults to `token` | `token`, `password` (Paperless username/password), or `oidc`.        |
+| `name`      | no                      | Profile display name, at most 64 characters.                         |
+| `issuer`    | only when `auth=oidc`   | OIDC issuer, validated by the same HTTPS issuer rule as a saved profile. |
+| `client_id` | only when `auth=oidc`   | Public OIDC client ID registered for Folio.                          |
+| `scopes`    | no, `auth=oidc` only    | Space-separated scopes; Folio keeps its own defaults when absent.    |
+
+`scopes` is split on ASCII spaces only (`%20`, or `+` as form encoding). A literal plus sign inside a
+scope must be sent as `%2B` and stays part of that scope. `auth`, when present, must name a method;
+an empty `auth=` is refused instead of defaulting to `token`. `server` and `issuer` are limited to 512
+characters.
+
+Opening the link brings up Settings with the add-profile form already filled in. Every field stays
+editable, the mandatory connection test still has to pass, and OIDC still runs the full system
+browser PKCE flow. Nothing is written to the profile store until the person saves a tested profile,
+so a link can put a suggestion on the screen and nothing more. A link received while Folio is
+closed is handled on the next cold start: it travels through the same consumed-once Expo linking
+cache as `scan`, `inbox`, and `search`, and it waits for bootstrap and for biometric unlock like
+every other external route.
+
+The prefilled form opens with a "Check where you're connecting" card that shows the server address,
+and for OIDC the sign-in provider, and asks the person to continue only if they recognize them. If
+the link asks for a sign-in method this build cannot offer (OIDC without a trusted signature
+verifier, or anything but an API token on web), the form falls back to an API token and says so.
+
+The validated prefill is handed to Settings as a one-shot in-memory request; only an opaque id
+travels in navigation, so the link is never re-serialized and re-parsed. Each accepted link is a new
+request, which is why opening the same link again after dismissing the form works.
+
+A link never overwrites work in progress. When it arrives while the profile list is idle, the form
+opens directly. When a manual or prefilled draft, an edit, a connection test, or a save is open, the
+form is left untouched and a "New connection link" prompt names the link's server and offers **Use
+link** or **Ignore link**; **Use link** stays disabled until a running test or save finishes.
+Replacing the form, cancelling it, or closing the sheet discards any prepared but unsaved
+connection test. The profile sheet hides while Folio is inactive or locked. During OIDC sign-in,
+OIDC sign-out, or certificate selection, Folio keeps only an opaque cover in the modal window
+when inactive or locked so the browser or picker can finish. The draft reappears when Folio is
+active and unlocked.
+
+Examples:
+
+```text
+folio-paperless://connect?server=https%3A%2F%2Fpaperless.example.com&name=Household
+folio-paperless://connect?server=http%3A%2F%2F192.168.1.10%3A8000&auth=password
+folio-paperless://connect?server=https%3A%2F%2Fpaperless.example.com&auth=oidc&issuer=https%3A%2F%2Fidentity.example.com%2Frealms%2Ffolio&client_id=folio-mobile&scopes=openid%20profile%20email
+```
+
+### What the link is refused for
+
+- **Any credential.** A `token`, `password`, `secret`, `client_secret`, `api_key`, `otp`,
+  `authorization`, or similarly named parameter is refused before anything else is read, with a
+  message asking for a link that carries only the server address and the sign-in method. Folio
+  accepts no secret from a link, on the grounds that a QR code, a chat message, and a mail thread
+  are all readable by whoever holds the device next.
+- **A downgraded server.** `server` must use HTTPS, except for loopback and private-network
+  addresses (`localhost`, `127.0.0.0/8`, `::1`, `10/8`, `172.16/12`, `192.168/16`, and
+  `.local`/`.internal`/`.home`/`.lan` names), which a self-hosted Paperless legitimately uses.
+  `issuer` must always use HTTPS and carry no query or fragment.
+  Credential aliases are matched after lowercasing and removing separators, so `access-token`,
+  `accessToken`, `X-Api-Key`, and `session_id` are refused the same way. User information in the
+  link (`folio-paperless://user:pass@connect`), in `server`, or in `issuer`, and a credential-shaped
+  parameter in a query or fragment of `server`, `issuer`, or the link itself, count as credentials
+  too.
+- **Anything outside the parameter list**, a repeated parameter, an extra path, a port or fragment
+  on the link, a query or fragment in `server`, an unknown or empty `auth` value, OIDC parameters on
+  a non-OIDC link, a missing issuer or client ID on an OIDC link, a display name over 64 characters,
+  a link longer than 2,048 characters, and a control character anywhere. "Control character"
+  includes C0 and C1 controls, bidirectional overrides and isolates, zero-width and other invisible
+  formatting characters, line separators, and the replacement character left by a broken percent
+  escape.
+
+A refused link explains itself instead of silently falling back to Home, because the fix is to ask
+for a corrected link. The explanation is localized, names the problem (credential, unencrypted
+server, invalid server, unsupported sign-in method, incomplete OIDC details, or a damaged link), and
+never repeats the link itself. It leaves any open form untouched.
+
+### Making a QR code
+
+`qrencode` turns the link into a scannable code. Quote the URL so the shell keeps the query, and
+percent-encode the parameter values:
+
+```bash
+qrencode -o folio-connect.png -s 8 -l M \
+  'folio-paperless://connect?server=https%3A%2F%2Fpaperless.example.com&name=Household'
+
+# In a terminal, for a quick check:
+qrencode -t ANSIUTF8 'folio-paperless://connect?server=https%3A%2F%2Fpaperless.example.com'
+```
+
+Print it, or put it on the page that already documents the server. Two scans and a connection test
+later, the phone is ready, and no secret ever travelled with the code.
+
 ## mTLS native design
 
 Folio includes the `FolioMtls` local Expo module in native development and production builds. Browser and Expo Go builds remain explicitly unsupported and fail closed.
