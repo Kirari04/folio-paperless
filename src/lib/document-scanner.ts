@@ -8,6 +8,8 @@ import { getFolioScanNativeModule } from '@/lib/folio-platform-native';
 
 export const MAX_MANUAL_SCAN_PAGES = 20;
 export const FULL_SCAN_PAGE = [0, 0, 1, 0, 1, 1, 0, 1];
+const SCAN_CACHE_PREFIX = 'folio-scan-';
+const SCAN_CACHE_RETENTION_SECONDS = 24 * 60 * 60;
 
 export type ScanPageSource = {
   uri: string;
@@ -49,6 +51,29 @@ export async function discardScan(session: ScanSession) {
 }
 
 export const androidManualScanner = Platform.OS === 'android' ? getFolioScanNativeModule() : null;
+
+export async function retainManualScanPhoto(uri: string) {
+  const directory = FileSystem.cacheDirectory;
+  const filename = uri.split('/').at(-1);
+  if (!directory || !filename || !androidManualScanner) return uri;
+  const destination = directory + SCAN_CACHE_PREFIX + filename;
+  await FileSystem.moveAsync({ from: uri, to: destination });
+  return destination;
+}
+
+export async function pruneStaleScanFiles() {
+  const directory = FileSystem.cacheDirectory;
+  if (!directory || !androidManualScanner) return;
+  const cutoff = Date.now() / 1000 - SCAN_CACHE_RETENTION_SECONDS;
+  const names = await FileSystem.readDirectoryAsync(directory).catch(() => []);
+  const scanFiles = names.filter((name) => name.startsWith(SCAN_CACHE_PREFIX) && /\.(jpg|pdf)$/.test(name));
+  const stale = await Promise.all(scanFiles.map(async (name) => {
+    const uri = directory + name;
+    const info = await FileSystem.getInfoAsync(uri).catch(() => null);
+    return info?.exists && !info.isDirectory && info.modificationTime < cutoff ? uri : undefined;
+  }));
+  await discardTemporaryFiles(stale);
+}
 
 export async function editManualScanPage(source: ScanPageSource, corners: number[], turns: number) {
   if (!androidManualScanner) throw new SmartScannerUnavailableError();

@@ -1,11 +1,12 @@
 import { Image } from 'expo-image';
 import { useRef, useState } from 'react';
-import { ActivityIndicator, Modal, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Modal, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Polygon } from 'react-native-svg';
 
 import { MotionPressable as Pressable } from '@/components/motion';
 import { createThemedStyleSheet, fonts, palette, radii } from '@/constants/theme';
+import { useAppPrivacy } from '@/context/app-privacy-context';
 import { useI18n } from '@/i18n';
 import { FULL_SCAN_PAGE, type ScanPageSource } from '@/lib/document-scanner';
 
@@ -24,15 +25,17 @@ const directions = {
 } as const;
 
 function CornerHandle({
-  left, top, index, disabled, onMove,
+  left, top, x, y, index, disabled, onMove,
 }: {
   left: number;
   top: number;
+  x: number;
+  y: number;
   index: number;
   disabled: boolean;
   onMove: (index: number, dx: number, dy: number, first: boolean) => void;
 }) {
-  const { t } = useI18n();
+  const { t, formatNumber } = useI18n();
   const touchOrigin = useRef({ x: 0, y: 0 });
 
   return (
@@ -48,6 +51,10 @@ function CornerHandle({
       accessible
       accessibilityLabel={t(cornerLabels[index])}
       accessibilityState={{ disabled }}
+      accessibilityValue={{ text: t('scan.cornerPosition', {
+        horizontal: formatNumber(Math.round(x * 100)),
+        vertical: formatNumber(Math.round(y * 100)),
+      }) }}
       accessibilityActions={[
         { name: 'left', label: t('scan.moveLeft') },
         { name: 'right', label: t('scan.moveRight') },
@@ -87,6 +94,7 @@ export function ScanPageEditor({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const { appActive, locked } = useAppPrivacy();
   const [corners, setCorners] = useState(() => source.corners ?? FULL_SCAN_PAGE);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const dragOrigin = useRef(corners);
@@ -106,7 +114,12 @@ export function ScanPageEditor({
     const y = first ? dy : dy / height;
     next[index * 2] = Math.min(1, Math.max(0, next[index * 2] + x));
     next[index * 2 + 1] = Math.min(1, Math.max(0, next[index * 2 + 1] + y));
-    if (validCrop(next)) setCorners(next);
+    const moved = next[index * 2] !== corners[index * 2] || next[index * 2 + 1] !== corners[index * 2 + 1];
+    if (moved && validCrop(next)) {
+      setCorners(next);
+    } else if (first && (dx !== 0 || dy !== 0)) {
+      AccessibilityInfo.announceForAccessibility(t('scan.cornerLimit'));
+    }
   }
 
   const points = cornerLabels.map((_, index) => ({
@@ -114,10 +127,13 @@ export function ScanPageEditor({
     y: top + corners[index * 2 + 1] * height,
   }));
 
+  // A native modal sits above the app's privacy curtain and biometric lock.
+  if (!appActive || locked) return null;
+
   return (
     <Modal animationType="slide" visible onRequestClose={() => { if (!saving) onClose(); }}>
       <SafeAreaView style={styles.root}>
-        <Text style={styles.title}>{t('scan.adjustCorners')}</Text>
+        <Text accessibilityRole="header" style={styles.title}>{t('scan.adjustCorners')}</Text>
         <Text style={styles.hint}>{t('scan.adjustCornersHint')}</Text>
         <View
           style={styles.stage}
@@ -143,6 +159,8 @@ export function ScanPageEditor({
                   index={index}
                   left={x}
                   top={y}
+                  x={corners[index * 2]}
+                  y={corners[index * 2 + 1]}
                   disabled={saving}
                   onMove={moveCorner}
                 />

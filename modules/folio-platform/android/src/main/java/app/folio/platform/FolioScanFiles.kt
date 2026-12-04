@@ -6,16 +6,15 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.RectF
-import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 internal const val MAX_SCAN_PAGES = 20
 private const val MAX_PAGE_EDGE = 2400
-private const val PDF_LONG_EDGE_POINTS = 842
+private const val JPEG_QUALITY = 92
 
 internal class FolioScanFiles(private val cacheDir: File) {
   private val photoPaint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -64,7 +63,7 @@ internal class FolioScanFiles(private val cacheDir: File) {
           drawBitmap(source, matrix, photoPaint)
         }
         return writeTempFile(".jpg") { file ->
-          file.outputStream().use { check(output.compress(Bitmap.CompressFormat.JPEG, 92, it)) }
+          file.outputStream().use { check(output.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it)) }
         }
       } finally {
         output.recycle()
@@ -77,28 +76,22 @@ internal class FolioScanFiles(private val cacheDir: File) {
   fun createPdf(uris: List<String>): String {
     require(uris.size in 1..MAX_SCAN_PAGES)
     return writeTempFile(".pdf") { file ->
-      val document = PdfDocument()
-      try {
-        uris.forEachIndexed { index, uri ->
-          val bitmap = readBitmap(uri)
-          try {
-            val scale = PDF_LONG_EDGE_POINTS.toFloat() / maxOf(bitmap.width, bitmap.height)
-            val width = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
-            val height = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
-            val page = document.startPage(PdfDocument.PageInfo.Builder(width, height, index + 1).create())
-            try {
-              page.canvas.drawBitmap(bitmap, null, RectF(0f, 0f, width.toFloat(), height.toFloat()), photoPaint)
-            } finally {
-              document.finishPage(page)
-            }
-          } finally {
-            bitmap.recycle()
-          }
-        }
-        file.outputStream().buffered().use { document.writeTo(it) }
-      } finally {
-        document.close()
+      file.outputStream().buffered().use { stream ->
+        val document = ScanPdfWriter(stream, uris.size)
+        uris.forEach { uri -> writePdfPage(document, uri) }
+        document.finish()
       }
+    }
+  }
+
+  private fun writePdfPage(document: ScanPdfWriter, uri: String) {
+    val bitmap = readBitmap(uri)
+    try {
+      val jpeg = ByteArrayOutputStream()
+      check(bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpeg))
+      document.addPage(bitmap.width, bitmap.height, jpeg)
+    } finally {
+      bitmap.recycle()
     }
   }
 
@@ -114,7 +107,7 @@ internal class FolioScanFiles(private val cacheDir: File) {
     val longest = maxOf(bounds.outWidth, bounds.outHeight)
     require(longest > 0)
     var sampleSize = 1
-    while (longest / sampleSize > MAX_PAGE_EDGE * 2) sampleSize *= 2
+    while (longest / sampleSize > MAX_PAGE_EDGE * 3 / 2) sampleSize *= 2
     val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
     val bitmap = checkNotNull(BitmapFactory.decodeFile(file.path, options))
     val scale = MAX_PAGE_EDGE.toFloat() / maxOf(bitmap.width, bitmap.height)

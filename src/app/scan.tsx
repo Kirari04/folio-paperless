@@ -57,6 +57,8 @@ import {
   launchSmartScanner,
   MAX_MANUAL_SCAN_PAGES,
   prepareScan,
+  pruneStaleScanFiles,
+  retainManualScanPhoto,
   SmartScannerUnavailableError,
   type ScanPage,
   type ScanSession,
@@ -216,6 +218,7 @@ export default function ScanScreen() {
   const [isSaving, setIsSaving] = useState(false);
   const [savingLabel, setSavingLabel] = useState(() => t('scan.uploading'));
   const [scanError, setScanError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [destinationVisible, setDestinationVisible] = useState(false);
   const [switchingProfileId, setSwitchingProfileId] = useState<string | null>(null);
   const [requestedProfileId, setRequestedProfileId] = useState<string | null>(null);
@@ -237,6 +240,7 @@ export default function ScanScreen() {
 
   useEffect(() => {
     mountedRef.current = true;
+    void pruneStaleScanFiles();
     return () => {
       mountedRef.current = false;
       const abandonedSession = scanSessionRef.current;
@@ -377,6 +381,7 @@ export default function ScanScreen() {
       .filter((uri) => !retained.has(uri)) ?? [];
     rememberScanSession(pages.length ? { pages } : null);
     setSelectedPage(selected);
+    setSaveError(null);
     void discardTemporaryFiles([...unused, previous?.pdfUri]);
   }
 
@@ -387,18 +392,19 @@ export default function ScanScreen() {
     takingPhotoRef.current = true;
     setIsTakingPhoto(true);
     setScanError(null);
+    let unstoredUri: string | undefined;
     try {
       const photo = await cameraRef.current.takePictureAsync({
         quality: 0.92,
         skipProcessing: false,
       });
-      if (!mountedRef.current) {
-        await discardTemporaryFiles([photo.uri]);
-        return;
-      }
+      unstoredUri = photo.uri;
+      if (!mountedRef.current) return;
+      unstoredUri = await retainManualScanPhoto(unstoredUri);
+      if (!mountedRef.current) return;
       const page: ScanPage = {
-        uri: photo.uri,
-        ...(androidManualScanner ? { source: { uri: photo.uri, width: photo.width, height: photo.height } } : {}),
+        uri: unstoredUri,
+        ...(androidManualScanner ? { source: { uri: unstoredUri, width: photo.width, height: photo.height } } : {}),
       };
       animateLayout();
       setCaptureKind('manual');
@@ -411,11 +417,13 @@ export default function ScanScreen() {
         pages[replacingPage] = page;
         updateManualPages(pages, replacingPage);
       }
+      unstoredUri = undefined;
       await hapticFeedback('medium');
     } catch (error) {
       setScanError(presentRuntimeError(error, t('scan.cameraError')));
       await hapticFeedback('error');
     } finally {
+      if (unstoredUri) await discardTemporaryFiles([unstoredUri]);
       takingPhotoRef.current = false;
       setIsTakingPhoto(false);
     }
@@ -468,6 +476,7 @@ export default function ScanScreen() {
     setDestinationVisible(false);
     setIsSaving(true);
     setScanError(null);
+    setSaveError(null);
     setSavingLabel(!scanSession.pdfUri && (scanSession.pages.length > 1 || (captureKind === 'manual' && androidManualScanner))
       ? t('scan.preparingPdf')
       : t('scan.uploading'));
@@ -482,10 +491,13 @@ export default function ScanScreen() {
         : scanSession;
       if (preparedSession !== scanSession) rememberScanSession(preparedSession);
       setSavingLabel(profileConfigured ? t('scan.securingCopy') : t('scan.adding'));
-      const intake = profileConfigured ? await prepareDocuments([file], 'camera') : null;
+      // Review retains the only source file and shows staging rejections inline.
+      const intake = profileConfigured
+        ? await prepareDocuments([file], 'camera', { recordFullyRejectedBatch: false })
+        : null;
       if (intake && !intake.accepted.length) {
         if (mountedRef.current) {
-          setScanError(intake.rejected[0]?.error.message ?? t('scan.saveError'));
+          setSaveError(intake.rejected[0]?.error.message ?? t('scan.saveError'));
           await hapticFeedback('error');
         }
         return;
@@ -501,7 +513,7 @@ export default function ScanScreen() {
         router.replace('/inbox');
       }
     } catch (error) {
-      setScanError(presentRuntimeError(error, t('scan.saveError')));
+      setSaveError(presentRuntimeError(error, t('scan.saveError')));
       await hapticFeedback('error');
     } finally {
       savingRef.current = false;
@@ -522,6 +534,7 @@ export default function ScanScreen() {
     if (discardedSession) void discardScan(discardedSession);
     setSelectedPage(0);
     setScanError(null);
+    setSaveError(null);
     if (captureKind === 'manual') {
       openManualCamera();
       return;
@@ -679,7 +692,7 @@ export default function ScanScreen() {
             contentContainerStyle={styles.thumbnailContent}
             data={scanSession.pages}
             drawDistance={180}
-            extraData={selectedPage}
+            extraData={`${selectedPage}:${reviewBusy}`}
             horizontal
             ItemSeparatorComponent={() => <View style={styles.thumbnailSeparator} />}
             keyExtractor={(page, index) => `${page.uri}-${index}`}
@@ -688,10 +701,12 @@ export default function ScanScreen() {
               return (
                 <Pressable
                   accessibilityLabel={t('scan.showPage', { page: formatNumber(index + 1) })}
-                  accessibilityState={{ selected }}
+                  accessibilityState={{ selected, disabled: reviewBusy }}
                   disabled={reviewBusy}
                   haptic="selection"
-                  onPress={() => setSelectedPage(index)}
+                  onPress={() => {
+                    if (!savingRef.current && !editingPageRef.current) setSelectedPage(index);
+                  }}
                   style={[styles.thumbnailButton, selected && styles.thumbnailButtonSelected]}>
                   <Image
                     contentFit="cover"
@@ -713,7 +728,7 @@ export default function ScanScreen() {
         )}
 
         <SafeAreaView edges={['bottom']} style={styles.reviewActionsSafe}>
-          {!!scanError && !cropOpen && (
+          {!!(scanError || saveError) && !cropOpen && (
             <View
               accessibilityLiveRegion="assertive"
               accessibilityRole="alert"
@@ -722,7 +737,10 @@ export default function ScanScreen() {
                 <CircleAlert color={palette.danger} size={18} />
               </View>
               <View style={styles.inlineErrorCopy}>
-                <Text style={styles.inlineErrorText}>{scanError}</Text>
+                {!scanError && saveError && profileConfigured && (
+                  <Text style={styles.inlineErrorTitle}>{t('scan.uploadFailed')}</Text>
+                )}
+                <Text style={styles.inlineErrorText}>{scanError ?? saveError}</Text>
               </View>
             </View>
           )}
@@ -757,7 +775,7 @@ export default function ScanScreen() {
               <Text style={styles.uploadButtonText}>
                 {isSaving
                   ? savingLabel
-                  : scanError
+                  : saveError
                     ? profileConfigured
                       ? t('scan.retryUpload')
                       : t('scan.retryAdding')
@@ -1772,6 +1790,12 @@ const styles = createThemedStyleSheet({
   inlineErrorCopy: {
     flex: 1,
     minWidth: 0,
+  },
+  inlineErrorTitle: {
+    color: palette.ink,
+    fontFamily: fonts.sans,
+    fontSize: 12,
+    fontWeight: '800',
   },
   inlineErrorText: {
     color: palette.ink,

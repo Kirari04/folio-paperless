@@ -7,6 +7,13 @@ import { act, create } from 'react-test-renderer';
 import ts from 'typescript';
 
 const screenUrl = new URL('../src/app/scan.tsx', import.meta.url);
+const editorUrl = new URL('../src/components/scan-page-editor.tsx', import.meta.url);
+const privacyUrl = new URL('../src/context/app-privacy-context.tsx', import.meta.url);
+const sourceUrls = new Map([screenUrl, editorUrl, privacyUrl].map((url) => [url.href, url]));
+const localImports = {
+  '@/components/scan-page-editor': editorUrl,
+  '@/context/app-privacy-context': privacyUrl,
+};
 const reactUrl = import.meta.resolve('react');
 const host = (...names) => names.map((name) => `export const ${name} = '${name}';`).join('\n');
 const stubs = {
@@ -14,13 +21,22 @@ const stubs = {
     export { useEffect as useFocusEffect } from '${reactUrl}';
     export function useNavigation() { return { setOptions() {} }; }
   `,
-  '@shopify/flash-list': host('FlashList'),
+  '@shopify/flash-list': `
+    import { Fragment, createElement } from '${reactUrl}';
+    export const FlashList = (props) => createElement('FlashList', props,
+      props.data.map((item, index) => createElement(Fragment, { key: props.keyExtractor(item, index) },
+        props.renderItem({ item, index }))));
+  `,
   'expo-camera': `
     import { createElement, forwardRef, useImperativeHandle } from '${reactUrl}';
     export function useCameraPermissions() { return [{ granted: true }]; }
     export const CameraView = forwardRef((props, ref) => {
       useImperativeHandle(ref, () => ({
-        takePictureAsync: async () => ({ uri: 'file:///camera.jpg', width: 1080, height: 1920 }),
+        takePictureAsync: async () => ({
+          uri: 'file:///camera-' + (++globalThis.scanProbe.nextPhoto) + '.jpg',
+          width: 1080,
+          height: 1920,
+        }),
       }));
       return createElement('CameraView', props);
     });
@@ -36,16 +52,17 @@ const stubs = {
     ${host('ActivityIndicator', 'Modal', 'ScrollView', 'Text', 'View')}
     export const Platform = { OS: 'android' };
     export const Linking = {};
+    export const AccessibilityInfo = { announceForAccessibility() {} };
     export const StyleSheet = { absoluteFill: {} };
     export const BackHandler = { addEventListener: () => ({ remove() {} }) };
   `,
   'react-native-safe-area-context': host('SafeAreaView'),
+  'react-native-svg': `export default 'Svg'; ${host('Polygon')}`,
   '@/components/motion': `
     export const MotionPressable = 'Pressable';
     export function animateLayout() {}
     export async function hapticFeedback() {}
   `,
-  '@/components/scan-page-editor': host('ScanPageEditor'),
   '@/constants/theme': `
     export const fonts = {}, palette = {}, radii = {}, shadows = {};
     export const createThemedStyleSheet = (styles) => styles;
@@ -67,7 +84,11 @@ const stubs = {
     export const launchSmartScanner = () => globalThis.scanProbe.launch();
     export const prepareScan = (session, kind) => globalThis.scanProbe.prepare(session, kind);
     export const discardScan = (session) => globalThis.scanProbe.discards.push(session);
-    export async function discardTemporaryFiles() {}
+    export async function discardTemporaryFiles(uris) {
+      globalThis.scanProbe.deleted.push(...new Set(uris.filter(Boolean)));
+    }
+    export async function pruneStaleScanFiles() {}
+    export async function retainManualScanPhoto(uri) { return uri; }
     export async function editManualScanPage() {}
     export class SmartScannerUnavailableError extends Error {}
   `,
@@ -78,7 +99,11 @@ const stubs = {
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (context.parentURL === screenUrl.href && Object.hasOwn(stubs, specifier)) {
+    if (!sourceUrls.has(context.parentURL)) return nextResolve(specifier, context);
+    if (Object.hasOwn(localImports, specifier)) {
+      return { shortCircuit: true, url: localImports[specifier].href };
+    }
+    if (Object.hasOwn(stubs, specifier)) {
       return {
         shortCircuit: true,
         url: `data:text/javascript;base64,${Buffer.from(stubs[specifier]).toString('base64')}`,
@@ -87,26 +112,31 @@ registerHooks({
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
-    if (url !== screenUrl.href) return nextLoad(url, context);
-    const { outputText } = ts.transpileModule(readFileSync(screenUrl, 'utf8'), {
+    const source = sourceUrls.get(url);
+    if (!source) return nextLoad(url, context);
+    const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
       compilerOptions: {
         module: ts.ModuleKind.ESNext,
         target: ts.ScriptTarget.ES2022,
         jsx: ts.JsxEmit.ReactJSX,
       },
-      fileName: screenUrl.pathname,
+      fileName: source.pathname,
     });
     return { format: 'module', shortCircuit: true, source: outputText };
   },
 });
 
 const { default: ScanScreen } = await import(screenUrl.href);
+const { ScanPageEditor } = await import(editorUrl.href);
+const { AppPrivacyProvider } = await import(privacyUrl.href);
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 async function mountScanner(t, { playServices = true } = {}) {
   const probe = {
     playServices,
     discards: [],
+    deleted: [],
+    nextPhoto: 0,
     launch: t.mock.fn(async () => null),
     prepare: t.mock.fn(async (session) => ({
       name: 'Scan.pdf',
@@ -179,7 +209,7 @@ test('a rejected PDF stays in review and a successful retry stages the same scan
   const { renderer, app, discards, router, prepare, press } = await mountScanner(t, { playServices: false });
   const rejected = { error: { message: 'The private copy could not be saved.' } };
   app.prepareDocuments.mock.mockImplementationOnce(async () => ({
-    accepted: [], rejected: [rejected], batchId: 'rejected-batch',
+    accepted: [], rejected: [rejected],
   }));
   app.prepareDocuments.mock.mockImplementation(async () => ({
     accepted: [{ id: 'staged-scan' }], rejected: [], batchId: 'accepted-batch',
@@ -191,6 +221,9 @@ test('a rejected PDF stays in review and a successful retry stages the same scan
 
   assert.equal(router.replace.mock.callCount(), 0);
   assert.deepEqual(discards, []);
+  assert.deepEqual(app.prepareDocuments.mock.calls[0].arguments.slice(1), [
+    'camera', { recordFullyRejectedBatch: false },
+  ]);
   assert.ok(renderer.root.findAllByType('Text').some((node) => node.props.children === rejected.error.message));
   await press('scan.retryUpload');
 
@@ -199,4 +232,75 @@ test('a rejected PDF stays in review and a successful retry stages the same scan
   assert.deepEqual(router.replace.mock.calls.map((call) => call.arguments[0]), [
     { pathname: '/intake', params: { batchId: 'accepted-batch' } },
   ]);
+});
+
+test('retake and removal release page files and thumbnails cannot change during a save', async (t) => {
+  const { renderer, app, deleted, prepare, press } = await mountScanner(t, { playServices: false });
+  const result = Promise.withResolvers();
+  app.prepareDocuments.mock.mockImplementation(() => result.promise);
+  const takePicture = async () => {
+    await act(async () => renderer.root.findByType('CameraView').props.onCameraReady());
+    await press('scan.takePicture');
+  };
+
+  await press('scan.manualCamera');
+  await takePicture();
+  await press('scan.addPage');
+  await takePicture();
+  await press('scan.movePageEarlier');
+  await press('scan.retakePage');
+  await takePicture();
+  await press('scan.addPage');
+  await takePicture();
+  await press('scan.removePage');
+  assert.deepEqual(deleted, ['file:///camera-2.jpg', 'file:///camera-4.jpg']);
+
+  const flashList = () => renderer.root.findByType('FlashList');
+  const thumbnails = () => flashList().findAllByType('Pressable');
+  const originalExtraData = flashList().props.extraData;
+  const selectFirst = thumbnails()[0].props.onPress;
+  await act(async () => {
+    void findButton(renderer, 'scan.uploadMany').props.onPress();
+    selectFirst();
+  });
+  assert.notEqual(flashList().props.extraData, originalExtraData);
+  assert.ok(thumbnails().every((thumbnail) => thumbnail.props.accessibilityState.disabled));
+  assert.equal(thumbnails()[1].props.accessibilityState.selected, true);
+  assert.deepEqual(
+    prepare.mock.calls[0].arguments[0].pages.map(({ uri }) => uri),
+    ['file:///camera-3.jpg', 'file:///camera-1.jpg'],
+  );
+  await act(async () => result.resolve({ accepted: [], rejected: [] }));
+});
+
+test('the crop editor hides its native modal behind the privacy curtain and biometric lock', async (t) => {
+  const onApply = t.mock.fn();
+  const editor = (appActive, locked) => createElement(
+    AppPrivacyProvider,
+    { value: { appActive, locked } },
+    createElement(ScanPageEditor, {
+      source: { uri: 'file:///camera.jpg', width: 1080, height: 1920 },
+      saving: false,
+      error: null,
+      onApply,
+      onClose() {},
+    }),
+  );
+  let renderer;
+  await act(async () => { renderer = create(editor(true, false)); });
+  t.after(async () => act(async () => renderer.unmount()));
+  const stage = renderer.root.findAllByType('View').find((node) => node.props.onLayout);
+  await act(async () => stage.props.onLayout({ nativeEvent: { layout: { width: 300, height: 500 } } }));
+  const corner = renderer.root.findAllByType('View')
+    .find((node) => node.props.accessibilityLabel === 'scan.cornerTopLeft');
+  await act(async () => corner.props.onAccessibilityAction({ nativeEvent: { actionName: 'right' } }));
+
+  await act(async () => renderer.update(editor(false, false)));
+  assert.equal(renderer.root.findAllByType('Modal').length, 0);
+  await act(async () => renderer.update(editor(true, true)));
+  assert.equal(renderer.root.findAllByType('Modal').length, 0);
+  await act(async () => renderer.update(editor(true, false)));
+  assert.equal(renderer.root.findAllByType('Modal').length, 1);
+  await act(async () => findButton(renderer, 'scan.applyCrop').props.onPress());
+  assert.deepEqual(onApply.mock.calls[0].arguments[0], [0.02, 0, 1, 0, 1, 1, 0, 1]);
 });
