@@ -107,7 +107,9 @@ internal class FolioScanFiles(private val cacheDir: File) {
     val longest = maxOf(bounds.outWidth, bounds.outHeight)
     require(longest > 0)
     var sampleSize = 1
-    while (longest / sampleSize > MAX_PAGE_EDGE * 3 / 2) sampleSize *= 2
+    // BitmapFactory samples in powers of two. Keep enough pixels to reach the
+    // target without upscaling, then resize the sampled bitmap once.
+    while (longest / (sampleSize * 2) >= MAX_PAGE_EDGE) sampleSize *= 2
     val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
     val bitmap = checkNotNull(BitmapFactory.decodeFile(file.path, options))
     val scale = MAX_PAGE_EDGE.toFloat() / maxOf(bitmap.width, bitmap.height)

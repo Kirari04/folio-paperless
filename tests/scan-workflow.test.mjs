@@ -9,6 +9,7 @@ import ts from 'typescript';
 const screenUrl = new URL('../src/app/scan.tsx', import.meta.url);
 const editorUrl = new URL('../src/components/scan-page-editor.tsx', import.meta.url);
 const privacyUrl = new URL('../src/context/app-privacy-context.tsx', import.meta.url);
+const i18nCoreUrl = new URL('../src/i18n/core.ts', import.meta.url);
 const sourceUrls = new Map([screenUrl, editorUrl, privacyUrl].map((url) => [url.href, url]));
 const localImports = {
   '@/components/scan-page-editor': editorUrl,
@@ -71,7 +72,8 @@ const stubs = {
     export function useApp() { return globalThis.scanProbe.app; }
   `,
   '@/i18n': `
-    const t = (key) => key;
+    import { translate } from '${i18nCoreUrl.href}';
+    const t = (key, values) => key === 'scan.cornerPosition' ? translate('en', key, values) : key;
     export function useI18n() { return { t, formatNumber: String }; }
   `,
   '@/i18n/error-presentation': `
@@ -293,7 +295,9 @@ test('the crop editor hides its native modal behind the privacy curtain and biom
   await act(async () => stage.props.onLayout({ nativeEvent: { layout: { width: 300, height: 500 } } }));
   const corner = renderer.root.findAllByType('View')
     .find((node) => node.props.accessibilityLabel === 'scan.cornerTopLeft');
+  assert.equal(corner.props.accessibilityValue.text, '0% from the left, 0% from the top');
   await act(async () => corner.props.onAccessibilityAction({ nativeEvent: { actionName: 'right' } }));
+  assert.equal(corner.props.accessibilityValue.text, '2% from the left, 0% from the top');
 
   await act(async () => renderer.update(editor(false, false)));
   assert.equal(renderer.root.findAllByType('Modal').length, 0);
