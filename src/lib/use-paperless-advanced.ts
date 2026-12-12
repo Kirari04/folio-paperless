@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { sameCredentialContext } from '@/lib/credential-context';
 
@@ -94,7 +94,7 @@ export type PaperlessAdvancedBridgeState =
   | { phase: 'error'; api: null; capabilities: null; error: string };
 
 export function usePaperlessAdvanced() {
-  const { credentials } = useApp();
+  const { credentials, lastSynced, online } = useApp();
   const [reloadKey, setReloadKey] = useState(0);
   const [state, setState] = useState<PaperlessAdvancedBridgeState>(() => (
     credentials
@@ -110,7 +110,7 @@ export function usePaperlessAdvanced() {
     () => credentials ? { credentials, generation: ++nextCredentialGeneration } : null,
   );
   const bindingIsStale = credentials
-    ? !binding || !sameCredentialContext(binding.credentials, credentials)
+    ? !binding || (binding.credentials !== credentials && !sameCredentialContext(binding.credentials, credentials))
     : binding !== null;
   if (bindingIsStale) {
     setBinding(credentials ? { credentials, generation: ++nextCredentialGeneration } : null);
@@ -174,10 +174,10 @@ export function usePaperlessAdvanced() {
       };
     }
     const loadingTimer = setTimeout(() => {
-      // Capabilities already discovered for this profile stay in force while
+      // Capabilities already discovered for this client stay in force while
       // they are re-checked, so an open workspace keeps its tab and its editor.
       setState((current) => (
-        current.phase === 'ready' && current.api.client.profileId === client.profileId
+        current.phase === 'ready' && current.api.client === client
           ? current
           : { phase: 'loading', api: null, capabilities: null, error: null }
       ));
@@ -185,6 +185,7 @@ export function usePaperlessAdvanced() {
     void discoverPaperlessCapabilities(client, { signal: controller.signal })
       .then((capabilities) => {
         if (controller.signal.aborted) return;
+        clearTimeout(loadingTimer);
         capabilityCache.set(capabilities, undefined, undefined, cacheBinding ?? undefined);
         setState({
           phase: 'ready',
@@ -197,6 +198,7 @@ export function usePaperlessAdvanced() {
       })
       .catch((error) => {
         if (controller.signal.aborted) return;
+        clearTimeout(loadingTimer);
         setState({
           phase: 'error',
           api: null,
@@ -224,5 +226,24 @@ export function usePaperlessAdvanced() {
     setReloadKey((value) => value + 1);
   }, [client]);
 
-  return { ...state, reload };
+  // An outage at startup can leave discovery failed even after the workspace
+  // has synced. Retry once per recovery event, without disturbing ready clients.
+  const previousSync = useRef({ lastSynced, online });
+  useEffect(() => {
+    const previous = previousSync.current;
+    previousSync.current = { lastSynced, online };
+    if (state.phase !== 'error' || !client) return;
+    if ((lastSynced && previous.lastSynced !== lastSynced)
+      || (previous.online === false && online === true)) {
+      const timer = setTimeout(reload, 0);
+      return () => clearTimeout(timer);
+    }
+  }, [client, lastSynced, online, reload, state.phase]);
+
+  // A replacement token can belong to the same profile. Never expose the old
+  // client during the render before the discovery effect runs.
+  const visibleState: PaperlessAdvancedBridgeState = state.phase === 'ready' && state.api.client !== client
+    ? { phase: credentials ? 'loading' : 'disconnected', api: null, capabilities: null, error: null }
+    : state;
+  return { ...visibleState, reload };
 }

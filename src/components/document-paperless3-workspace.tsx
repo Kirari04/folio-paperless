@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -234,12 +234,15 @@ export function DocumentPaperless3Workspace({
   const pdfPasswordEnabled = pdfSourceMutationAuthorized
     && capabilities?.features.pdf.removePassword.supported === true;
 
-  const loadWorkspace = useCallback(async () => {
+  // Foreground sync can replace catalog arrays and parent callbacks. Read
+  // their latest values without resetting in-progress edits on each render.
+  const loadWorkspace = useEffectEvent(async () => {
     if (!advancedApi || !capabilities || !remoteId) return;
     controller.current?.abort();
     const nextController = new AbortController();
     controller.current = nextController;
     setLoading(true);
+    let accessRefreshed = false;
     // Keep the previous access snapshot while refreshing: dropping it would
     // disable the PDF tools mid-session and close an open page editor.
     try {
@@ -256,7 +259,9 @@ export function DocumentPaperless3Workspace({
         );
         nextPdfAccess = parsePdfAccess(accessDetail.data, remoteId);
       }
+      if (nextController.signal.aborted) return;
       setPdfAccess(nextPdfAccess);
+      accessRefreshed = true;
       setDuplicates(extractDuplicateSummaries(detail.data));
       if (fullPermissions) {
         try {
@@ -274,6 +279,7 @@ export function DocumentPaperless3Workspace({
 
       if (capabilities.features.nestedTags.supported) {
         const tagsResult = await advancedApi.listCatalog('tags', 'page_size=1000&ordering=name', nextController.signal);
+        if (nextController.signal.aborted) return;
         if (tagsResult.supported) {
           const hierarchy = normalizeNestedTags(tagsResult.value.results);
           if (hierarchy.valid) {
@@ -312,14 +318,16 @@ export function DocumentPaperless3Workspace({
       }
       await Promise.all(principalRequests);
     } catch (error) {
-      if (!nextController.signal.aborted) onToast(readableError(error, t('paperless3.actionFailed')), true);
+      if (nextController.signal.aborted) return;
+      if (!accessRefreshed) setPdfAccess(null);
+      onToast(readableError(error, t('paperless3.actionFailed')), true);
     } finally {
       if (!nextController.signal.aborted) {
         setLoading(false);
         setLoadedOnce(true);
       }
     }
-  }, [advancedApi, capabilities, catalog.tags, document.tagIds, onToast, remoteId, t]);
+  });
 
   useEffect(() => {
     if (!visible) return;
@@ -328,7 +336,7 @@ export function DocumentPaperless3Workspace({
       cancelAnimationFrame(frame);
       controller.current?.abort();
     };
-  }, [loadWorkspace, visible]);
+  }, [advancedApi, remoteId, visible]);
 
   const visibleTags = useMemo(() => {
     if (!tagHierarchy) return [];
