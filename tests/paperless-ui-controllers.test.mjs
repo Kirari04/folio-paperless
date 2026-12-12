@@ -712,7 +712,7 @@ test('confirmed tag mutations rebuild visible descendant paths and orphan delete
   }, labels);
   assert.deepEqual(deleted.catalog.tags, [{
     id: 'remote-tag-9', remoteId: 9, name: 'Tax', color: undefined,
-    pathLabel: 'Tax', depth: 0, childRemoteIds: [], isInboxTag: false,
+    pathLabel: 'Tax', depth: 0, childRemoteIds: [],
   }]);
 });
 
