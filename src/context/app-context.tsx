@@ -22,7 +22,7 @@ import {
   requireBiometricSupport,
   setRuntimeNotificationPreferences,
 } from '@/lib/device-features';
-import { sameCredentialContext } from '@/lib/credential-context';
+import { credentialsForPublication, sameCredentialContext } from '@/lib/credential-context';
 import { savePaperlessDocument, sharePaperlessDocument } from '@/lib/document-files';
 import { submitPersistentBulkTask } from '@/lib/bulk-document-controller';
 import {
@@ -1032,21 +1032,14 @@ export function AppProvider({ children }: PropsWithChildren) {
     activeProfileIdRef.current = activeProfileId;
   }, [activeProfileId]);
 
-  const publishedCredentials = useRef<PaperlessCredentials | null>(null);
   const publishCredentials = useCallback((
     nextCredentials: PaperlessCredentials | null,
     options: { networkReady?: boolean } = {},
   ) => {
-    // A republish that carries the same context (foreground restore, cold-start
-    // hydration, profile snapshot reload) keeps the object identity: consumers
-    // that key effects, caches or screens on `credentials` then see no change,
-    // instead of reloading as if a new login had happened. A different token,
-    // server or client identity still publishes a new object.
-    const previous = publishedCredentials.current;
-    const published = nextCredentials && previous && sameCredentialContext(previous, nextCredentials)
-      ? previous
-      : nextCredentials;
-    publishedCredentials.current = published;
+    const published = credentialsForPublication(
+      foregroundCredentialBinding.current?.credentials ?? null,
+      nextCredentials,
+    );
     foregroundCredentialBinding.current = published
       ? { generation: profileGeneration.current, credentials: published }
       : null;

@@ -32,3 +32,11 @@ export function sameCredentialContext(
     return false;
   }
 }
+
+/** Preserve screen and effect identity on a same-session foreground restore. */
+export function credentialsForPublication(
+  previous: PaperlessCredentials | null,
+  next: PaperlessCredentials | null,
+) {
+  return previous && next && sameCredentialContext(previous, next) ? previous : next;
+}

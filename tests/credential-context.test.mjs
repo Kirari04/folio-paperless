@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-import { sameCredentialContext } from '../src/lib/credential-context.ts';
+import { credentialsForPublication, sameCredentialContext } from '../src/lib/credential-context.ts';
 
 const base = {
   serverUrl: 'https://paperless.example.org',
@@ -44,10 +44,21 @@ test('the advanced workspace keeps its session across an equal credentials objec
   assert.doesNotMatch(workspace, /setLoading\(true\);\s*setPdfAccess\(null\);/);
 });
 
-test('a republish with the same credential context keeps the credentials object identity', async () => {
-  const context = await readFile(new URL('../src/context/app-context.tsx', import.meta.url), 'utf8');
-  assert.match(context, /const published = nextCredentials && previous && sameCredentialContext\(previous, nextCredentials\)\s*\?\s*previous\s*:\s*nextCredentials;/);
-  assert.match(context, /setCredentials\(published\);/);
-  // publishCredentials is the only writer of the credentials state.
-  assert.equal((context.match(/setCredentials\(/g) ?? []).length, 1);
+test('publishing only reuses credentials within the same session', () => {
+  const restored = { ...base, serverUrl: base.serverUrl + '/', customHeaders: { 'x-custom': 'a' } };
+  assert.equal(credentialsForPublication(base, restored), base);
+  for (const change of [
+    { profileId: 'other' },
+    { serverUrl: 'https://other.example.org' },
+    { token: 'renewed' },
+    { clientIdentityRef: 'new-ref' },
+    { authorizationScheme: 'Bearer' },
+    { customHeaders: { 'X-Custom': 'changed' } },
+  ]) {
+    const next = { ...base, ...change };
+    assert.equal(credentialsForPublication(base, next), next);
+  }
+  const signedOut = credentialsForPublication(base, null);
+  assert.equal(signedOut, null);
+  assert.equal(credentialsForPublication(signedOut, restored), restored);
 });
