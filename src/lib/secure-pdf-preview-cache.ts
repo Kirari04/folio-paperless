@@ -1,4 +1,4 @@
-import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
+import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
 
 import {
@@ -15,8 +15,6 @@ import {
   assertNativeProfileRootAllocationAllowed,
   nativeProfileRootStorage,
 } from './native-profile-root-storage.ts';
-
-const EDITOR_CACHE_TTL_MS = 30 * 60 * 1000;
 
 export type SecurePdfCacheRequest = {
   credentials: PaperlessCredentials;
@@ -59,30 +57,11 @@ export async function prepareSecurePdfPreview(
     'pdf-editor',
   );
   editorDirectory.create({ idempotent: true, intermediates: true });
-  const destination = new File(editorDirectory, `${digest.slice(0, 40)}.pdf`);
-  const cacheAge = destination.lastModified
-    ? Date.now() - destination.lastModified
-    : Number.POSITIVE_INFINITY;
-
-  if (destination.exists && cacheAge <= EDITOR_CACHE_TTL_MS) {
-    try {
-      assertSafePdfFile(destination, MAX_PDF_PREVIEW_BYTES);
-      assertNativeProfileRootAllocationAllowed(profileId);
-      return {
-        uri: destination.uri,
-        dispose: () => {
-          if (destination.exists) destination.delete();
-        },
-      };
-    } catch {
-      if (destination.exists) destination.delete();
-    }
-  }
-
-  const temporary = new File(
-    editorDirectory,
-    `transfer-${digest.slice(0, 20)}-${Date.now().toString(36)}.pdf`,
-  );
+  // Each render owns both its PDF and its sibling thumbnail directory. A late
+  // cleanup from an earlier editor must never delete a reopened editor's files.
+  const leaseId = `${digest.slice(0, 40)}-${randomUUID()}`;
+  const destination = new File(editorDirectory, `${leaseId}.pdf`);
+  const temporary = new File(editorDirectory, `transfer-${leaseId}.pdf`);
   try {
     let downloaded: File;
     if (usesNativeMutualTls(request.credentials)) {

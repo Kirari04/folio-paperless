@@ -125,17 +125,6 @@ export function DocumentPdfPageEditor({
   const compiled = useMemo(() => compilePdfEditorOperations(pages), [pages]);
 
   useEffect(() => {
-    if (!open) return;
-    const resetFrame = requestAnimationFrame(() => {
-      const pageCount = editorPageCountHint(document.pageCount);
-      setSourcePageCount(pageCount);
-      setPages(createPdfEditorPages(pageCount));
-      setSelectedPages(new Set());
-    });
-    return () => cancelAnimationFrame(resetFrame);
-  }, [document.id, document.pageCount, open]);
-
-  useEffect(() => {
     if (!open || !thumbnailRendererAvailable || !editEnabled) return;
     const controller = new AbortController();
     let mounted = true;
@@ -144,13 +133,14 @@ export function DocumentPdfPageEditor({
       setRenderingPages(false);
       setLoadProgress(0);
       setLoadError(null);
+      void renderPages();
     });
     lease.current?.dispose();
     lease.current = null;
     deletePdfPageThumbnails(thumbnailDirectory.current);
     thumbnailDirectory.current = null;
 
-    void (async () => {
+    async function renderPages() {
       let directory: string | null = null;
       try {
         const nextLease = await prepareSecurePdfPreview({
@@ -193,17 +183,20 @@ export function DocumentPdfPageEditor({
         setSourcePageCount(rendered.pageCount);
         setPages(createPdfEditorPages(rendered.pageCount));
         setSelectedPages(new Set());
-      } catch (error) {
+      } catch {
         if (!mounted) {
           deletePdfPageThumbnails(directory);
           return;
         }
-        if (error instanceof Error && error.name === 'AbortError') return;
+        deletePdfPageThumbnails(directory);
+        thumbnailDirectory.current = null;
+        lease.current?.dispose();
+        lease.current = null;
         setLoadError(t('paperless3.pageEditorMalformedPdf'));
       } finally {
         if (mounted) setRenderingPages(false);
       }
-    })();
+    }
 
     return () => {
       mounted = false;
@@ -274,7 +267,11 @@ export function DocumentPdfPageEditor({
       <Pressable
         accessibilityRole="button"
         disabled={!editEnabled && !mergeEnabled}
-        onPress={() => setOpen(true)}
+        onPress={() => {
+          setThumbnails(null);
+          setLoadError(null);
+          setOpen(true);
+        }}
         style={[styles.openButton, !editEnabled && !mergeEnabled && styles.disabled]}>
         <FileStack color={palette.accentInk} size={18} />
         <Text style={styles.openButtonText}>{t('paperless3.pageEditorOpen')}</Text>
