@@ -122,6 +122,16 @@ function mappedNativeError(error: unknown): NativeMtlsCapabilityError {
         'client-identity-origin-mismatch',
         'The native transport refused to present the identity to this URL.',
       );
+    case 'NETWORK':
+      return new NativeMtlsCapabilityError(
+        'client-identity-request-unreachable',
+        'The native transport could not reach the server.',
+      );
+    case 'TIMEOUT':
+      return new NativeMtlsCapabilityError(
+        'client-identity-request-timed-out',
+        'The native transport timed out waiting for the server.',
+      );
     case 'IMPORT':
       return new NativeMtlsCapabilityError(
         'client-identity-import-failed',
