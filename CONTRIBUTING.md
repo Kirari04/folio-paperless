@@ -50,7 +50,7 @@ npm ci
 npm run typecheck
 npm run lint
 npm test
-npx expo-doctor
+EXPO_OFFLINE=1 npx --yes expo-doctor@1.21.9
 npx expo export --platform web
 ```
 

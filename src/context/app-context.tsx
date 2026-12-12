@@ -137,6 +137,10 @@ import {
   sortLibraryDocuments,
 } from '@/lib/library-filters';
 import {
+  canServeCachedLibraryResults,
+  type LibraryResultSource,
+} from '@/lib/library-search-policy';
+import {
   createSavedViewSnapshot,
   filterSavedViewSnapshot,
   resolveSavedViewSnapshot,
@@ -213,6 +217,7 @@ import { overlayPendingMetadataUpdates } from '@/lib/metadata-update';
 import { OfflineSyncCoordinator, type SyncTrigger } from '@/lib/offline-sync';
 import { drainOfflineDownloads } from '@/lib/offline-download-worker';
 import { dispatchTaskNotification } from '@/lib/task-notification-outbox';
+import { inboxStatusFromTags, isInboxTagOption } from '@/lib/inbox-tag';
 
 const PREFERENCES_KEY = 'folio.preferences';
 const platformStore = createPlatformStringStore();
@@ -443,6 +448,7 @@ type AppContextValue = {
   searchLibrary: (request: PaperlessLibraryRequest) => Promise<{
     documents: DocumentItem[];
     totalDocuments: number;
+    source: LibraryResultSource;
   }>;
   loadTrash: () => Promise<PaperlessTrashWorkspace>;
   restoreTrash: (ids: string[]) => Promise<void>;
@@ -779,11 +785,7 @@ function applyDocumentChanges(document: DocumentItem, changes: DocumentChanges):
         ? document.archiveSerialNumber
         : changes.archiveSerialNumber,
     customFields: changes.customFields ?? document.customFields,
-    status: tags
-      ? tags.some((tag) => tag.name.toLocaleLowerCase() === 'inbox')
-        ? 'inbox'
-        : 'archived'
-      : document.status,
+    status: tags ? inboxStatusFromTags(tags) : document.status,
   };
 }
 
@@ -2709,8 +2711,9 @@ export function AppProvider({ children }: PropsWithChildren) {
       const document = documents.find((item) => item.id === id);
       if (!document) return;
       assertDocumentReady(document);
+      // Remove the server's inbox tags, whatever they are named.
       const remainingTags = catalog.tags.filter(
-        (tag) => document.tagIds.includes(tag.id) && tag.name.toLocaleLowerCase() !== 'inbox',
+        (tag) => document.tagIds.includes(tag.id) && !isInboxTagOption(tag),
       );
       await updateDocument(id, { tags: remainingTags });
       if (activeProfileIdRef.current !== operationProfileId) return;
@@ -2944,9 +2947,17 @@ export function AppProvider({ children }: PropsWithChildren) {
               ),
             ).catch(() => undefined);
           }
-          return { documents: result.documents, totalDocuments: result.totalDocuments };
-        } catch {
+          return {
+            documents: result.documents,
+            totalDocuments: result.totalDocuments,
+            source: 'server' as const,
+          };
+        } catch (error) {
           // Continue with cached metadata for transient network/server errors.
+          // Anything else — a rejected token, a removed permission, a refused
+          // API version — has to reject so the library screen shows the error
+          // instead of serving stale documents as filtered results.
+          if (!canServeCachedLibraryResults(error)) throw error;
         }
       }
 
@@ -2960,7 +2971,7 @@ export function AppProvider({ children }: PropsWithChildren) {
           );
           if (snapshot) {
             const filtered = filterSavedViewSnapshot(snapshot, request);
-            return { documents: filtered, totalDocuments: filtered.length };
+            return { documents: filtered, totalDocuments: filtered.length, source: 'cache' as const };
           }
         }
         throw new Error(translateRuntime('appError.savedViewLiveRules'));
@@ -2983,7 +2994,7 @@ export function AppProvider({ children }: PropsWithChildren) {
           .toLocaleLowerCase()
           .includes(normalizedQuery);
       });
-      return { documents: filtered, totalDocuments: filtered.length };
+      return { documents: filtered, totalDocuments: filtered.length, source: 'cache' as const };
     },
     [catalog, credentials, documents, online],
   );

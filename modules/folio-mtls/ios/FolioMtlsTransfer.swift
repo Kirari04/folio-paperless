@@ -92,6 +92,18 @@ final class FolioMtlsTransfer: NSObject, URLSessionDataDelegate, URLSessionDownl
         throw FolioMtlsNativeFailure(code: "CANCELED", message: "The request was canceled.")
       }
       if (taskError as NSError).domain == NSURLErrorDomain {
+        // Only failures that happen before any TLS exchange are reported as
+        // connectivity; a dropped connection can be a rejected identity.
+        switch (taskError as NSError).code {
+        case NSURLErrorTimedOut:
+          throw FolioMtlsNativeFailure(code: "TIMEOUT", message: "The server took too long to respond.")
+        case NSURLErrorNotConnectedToInternet, NSURLErrorCannotFindHost,
+          NSURLErrorCannotConnectToHost, NSURLErrorDNSLookupFailed,
+          NSURLErrorInternationalRoamingOff, NSURLErrorDataNotAllowed:
+          throw FolioMtlsNativeFailure(code: "NETWORK", message: "The server could not be reached.")
+        default:
+          break
+        }
         throw FolioMtlsNativeFailure(code: "REQUEST", message: "The certificate-aware request failed.")
       }
       throw taskError

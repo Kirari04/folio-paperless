@@ -6,6 +6,9 @@ import { MemoryFolioRepository } from '../src/lib/memory-repository.ts';
 import { MetadataUpdateController } from '../src/lib/metadata-update-controller.ts';
 import {
   applyMetadataPatch,
+  conflictingMetadataFields,
+  metadataPatchMatches,
+  metadataValuesForPatch,
   sanitizeMetadataPatch,
 } from '../src/lib/metadata-update.ts';
 import { runNextMetadataUpdate } from '../src/lib/metadata-update-worker.ts';
@@ -87,6 +90,29 @@ test('metadata patches contain only bounded remote identities and supported valu
     () => sanitizeMetadataPatch({ tags: [{ id: 'local', name: 'No remote identity' }] }),
     /positive integer/,
   );
+});
+
+test('queued edits and rollback preserve inbox flags without changing remote comparisons', async () => {
+  for (const [name, isInboxTag, status] of [
+    ['À vérifier', true, 'inbox'],
+    ['Inbox', false, 'archived'],
+  ]) {
+    const tag = { ...catalog.tags[0], name, isInboxTag };
+    const options = { ...catalog, tags: [tag] };
+    const repository = await repositoryWithWorkspace();
+    const controller = new MetadataUpdateController(repository, () => new Date(NOW));
+    const { task, document: edited } = await controller.enqueue({
+      profileId: 'profile-a', document: document(), catalog: options, changes: { tags: [tag] },
+    });
+    assert.equal(edited.status, status);
+    const { patch, baseline } = JSON.parse(JSON.stringify(task.metadataUpdate));
+    assert.equal(applyMetadataPatch(document(), patch).status, status);
+    assert.equal(applyMetadataPatch(document(), baseline.values).status, status);
+    const legacy = { tags: [{ remoteId: tag.remoteId, name }] };
+    const readback = metadataValuesForPatch(edited, patch, options);
+    assert.equal(metadataPatchMatches(readback, legacy), true);
+    assert.deepEqual(conflictingMetadataFields(legacy, readback, patch), []);
+  }
 });
 
 test('offline metadata queue is durable, optimistic, coalesced, and profile scoped', async () => {
