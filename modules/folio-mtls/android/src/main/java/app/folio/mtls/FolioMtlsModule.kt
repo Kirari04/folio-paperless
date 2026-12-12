@@ -428,6 +428,14 @@ class FolioMtlsModule : Module() {
           error is IdentityException -> reject(promise, error.code, error.message ?: "Identity error.")
           error is ResponseTooLargeException -> reject(promise, "RESPONSE_TOO_LARGE", error.message ?: "The response is too large.")
           error is javax.net.ssl.SSLException -> reject(promise, "TLS", "TLS verification or client authentication failed.")
+          // Only failures that happen before or without a TLS exchange are
+          // reported as connectivity, so a rejected identity is never mistaken
+          // for a momentary outage.
+          error is java.net.SocketTimeoutException -> reject(promise, "TIMEOUT", "The server took too long to respond.")
+          error is java.net.UnknownHostException ||
+            error is java.net.ConnectException ||
+            error is java.net.NoRouteToHostException ->
+            reject(promise, "NETWORK", "The server could not be reached.")
           error is IllegalArgumentException -> reject(promise, "INVALID", error.message ?: "The request is invalid.")
           else -> reject(promise, "REQUEST", "The certificate-aware request failed.")
         }
