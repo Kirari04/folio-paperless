@@ -36,8 +36,8 @@ test('the advanced workspace keeps its session across an equal credentials objec
   const workspace = await readFile(new URL('../src/components/document-paperless3-workspace.tsx', import.meta.url), 'utf8');
   // The client, cache and capabilities are bound to the credential context.
   assert.match(hook, /sameCredentialContext\(binding\.credentials, credentials\)/);
-  // Re-checking capabilities for the same profile never drops back to 'loading'.
-  assert.match(hook, /current\.phase === 'ready' && current\.api\.client\.profileId === client\.profileId\s*\?\s*current/);
+  // Re-checking capabilities for the same client never drops back to 'loading'.
+  assert.match(hook, /current\.phase === 'ready' && current\.api\.client === client\s*\?\s*current/);
   // The workspace shows its loader before the first load only, and keeps the
   // PDF access snapshot while refreshing.
   assert.match(workspace, /\(loading && !loadedOnce\)/);

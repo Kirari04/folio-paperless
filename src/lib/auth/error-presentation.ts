@@ -52,6 +52,8 @@ const AUTH_ERROR_KEYS: Readonly<Record<string, TranslationKey>> = {
   'client-identity-expired': 'profileError.mtlsExpired',
   'client-identity-origin-mismatch': 'profileError.mtlsOrigin',
   'client-identity-request-failed': 'profileError.mtlsRequest',
+  'client-identity-request-unreachable': 'profileError.network',
+  'client-identity-request-timed-out': 'profileError.network',
   'tls-failure': 'profileError.tls',
   'insufficient-permissions': 'profileError.permissions',
   'unsupported-api': 'profileError.unsupportedApi',

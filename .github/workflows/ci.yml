@@ -73,7 +73,10 @@ jobs:
       - name: Lint
         run: npm run lint
       - name: Check Expo dependency compatibility
-        run: npx expo-doctor
+        env:
+          # Validate the lockfile against the compatibility table bundled with Expo.
+          EXPO_OFFLINE: "1"
+        run: npx --yes expo-doctor@1.21.9
       - name: Export web bundle
         env:
           CI: "1"
