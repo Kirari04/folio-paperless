@@ -14,8 +14,9 @@ import {
   Info,
   Languages,
   ListTodo,
-  Search,
   RefreshCw,
+  ScanLine,
+  Search,
   Server,
   ShieldCheck,
   SunMoon,
@@ -479,6 +480,23 @@ export default function SettingsScreen() {
             />
           }
         />
+        {Platform.OS === 'android' && (
+          <SettingRow
+            icon={ScanLine}
+            title={t('settings.autoLaunchScannerTitle')}
+            subtitle={t('settings.autoLaunchScannerSubtitle')}
+            trailing={
+              <Switch
+                accessibilityLabel={t('settings.autoLaunchScannerTitle')}
+                disabled={preferenceSaving === 'autoLaunchScanner'}
+                onValueChange={(value) => togglePreference('autoLaunchScanner', value)}
+                trackColor={{ false: colors.lineStrong, true: colors.ink }}
+                thumbColor={preferences.autoLaunchScanner ? colors.lime : colors.paper}
+                value={preferences.autoLaunchScanner}
+              />
+            }
+          />
+        )}
         <SettingRow
           icon={Search}
           title={t('settings.osSearchTitle')}

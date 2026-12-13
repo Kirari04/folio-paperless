@@ -266,6 +266,12 @@ export type PaperlessTrashWorkspace = {
 };
 
 export type AppPreferences = {
+  /**
+   * Android, single profile: open the scanner as soon as the scan screen
+   * appears. Off, the screen waits for the Scan button, which also leaves room
+   * to pick an import instead.
+   */
+  autoLaunchScanner: boolean;
   biometricLock: boolean;
   /**
    * Show the thumbnail Paperless rendered on document cards instead of the

@@ -277,6 +277,7 @@ const metadataUpdateController = new MetadataUpdateController(folioRepository);
 export const appSessionStartedAt = Date.now();
 
 const defaultPreferences: AppPreferences = {
+  autoLaunchScanner: true,
   biometricLock: false,
   realThumbnails: true,
   processingNotifications: false,
@@ -345,6 +346,7 @@ type AppContextValue = {
   connectionInfo: PaperlessConnectionInfo | null;
   creationCapabilities: PaperlessCreationCapabilities;
   isBootstrapping: boolean;
+  restoringCredentials: boolean;
   isSyncing: boolean;
   lastSynced: string;
   syncState: 'demo' | 'cached' | 'syncing' | 'current' | 'offline' | 'error';
@@ -990,6 +992,7 @@ export function AppProvider({ children }: PropsWithChildren) {
   const [creationCapabilities, setCreationCapabilities] =
     useState<PaperlessCreationCapabilities>(demoCreationCapabilities);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
+  const [restoringCredentials, setRestoringCredentials] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSynced, setLastSynced] = useState('');
   const [syncState, setSyncState] = useState<AppContextValue['syncState']>('demo');
@@ -1846,6 +1849,9 @@ export function AppProvider({ children }: PropsWithChildren) {
         setTotalDocuments(cached?.totalDocuments ?? 0);
         setLastSynced(cached?.lastSyncedAt ?? '');
         setSyncState(cached ? 'cached' : 'syncing');
+        // Render cached content immediately. External links must wait for the
+        // local credential lookup before treating this profile as signed out.
+        setRestoringCredentials(true);
         setIsBootstrapping(false);
 
         let cachedCredentials: PaperlessCredentials;
@@ -1860,6 +1866,7 @@ export function AppProvider({ children }: PropsWithChildren) {
         }
         if (!active) return;
         publishCredentials(cachedCredentials, { networkReady: false });
+        setRestoringCredentials(false);
         let refreshedCredentials: PaperlessCredentials;
         try {
           refreshedCredentials = await credentialsForProfile(profile);
@@ -1880,6 +1887,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       } finally {
         if (active) {
           setPreferencesReady(true);
+          setRestoringCredentials(false);
           setIsBootstrapping(false);
         }
       }
@@ -4080,6 +4088,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       connectionInfo,
       creationCapabilities,
       isBootstrapping,
+      restoringCredentials,
       isSyncing,
       lastSynced,
       syncState,
@@ -4173,6 +4182,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       updateUploadTask,
       submitUploadTasks,
       isBootstrapping,
+      restoringCredentials,
       isSyncing,
       lastSynced,
       syncState,

@@ -74,7 +74,7 @@ test('an all-invalid incoming share stays visible with per-file retry and discar
 
 test('scan and picker expose destination selection before acquisition and gate profile switching', () => {
   assert.ok(scanSource.match(/<DestinationControl/g)?.length >= 2);
-  assert.match(scanSource, /profiles\.length > 1/);
+  assert.match(scanSource, /profileCount: profiles\.length/);
   assert.match(scanSource, /await switchProfile\(profileId\)/);
   assert.match(scanSource, /completedSwitchId !== requestedProfileId/);
   assert.match(scanSource, /activeProfile\?\.id !== requestedProfileId/);
