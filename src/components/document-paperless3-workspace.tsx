@@ -502,7 +502,7 @@ export function DocumentPaperless3Workspace({
   }
 
   async function runPdf(label: string, operation: () => Promise<{ supported: boolean; value?: PaperlessAsyncOperationResult; reason?: string; detail?: string }>) {
-    if (!remoteId) return;
+    if (!remoteId) return false;
     setBusy(label);
     setOperationResult(null);
     try {
@@ -523,13 +523,16 @@ export function DocumentPaperless3Workspace({
           t('paperless3.trackingFailed', { error: readableError(trackingError, t('paperless3.actionFailed')) }),
           true,
         );
-        return;
+        // The server already accepted the request even if local tracking failed.
+        return true;
       }
       onToast(result.value.taskCorrelation !== 'unavailable'
         ? t('paperless3.tracked', { count: formatNumber(result.value.taskIds.length) })
         : t('paperless3.untracked'));
+      return true;
     } catch (error) {
       onToast(readableError(error, t('paperless3.actionFailed')), true);
+      return false;
     } finally {
       setBusy(null);
     }
@@ -715,7 +718,7 @@ export function DocumentPaperless3Workspace({
                         sourceMode: 'latest_version',
                       }),
                     )}
-                    onMerge={(documentIds) => void runPdf('merge', () => advanced.api.mergeDocuments({
+                    onMerge={(documentIds) => runPdf('merge', () => advanced.api.mergeDocuments({
                       documentIds,
                       metadataDocumentId: remoteId,
                       deleteOriginals: false,

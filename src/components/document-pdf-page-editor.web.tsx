@@ -23,7 +23,7 @@ type DocumentPdfPageEditorProps = {
     hasSplits: boolean;
     removedPages: number;
   }) => void;
-  onMerge: (documentIds: number[]) => void;
+  onMerge: (documentIds: number[]) => Promise<boolean>;
   splitEnabled: boolean;
 };
 

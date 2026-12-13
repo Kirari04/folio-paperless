@@ -9,6 +9,7 @@ import {
   mergePermissionSets,
   normalizeNestedTags,
   parseDocumentRepresentations,
+  rankPdfMergeCandidates,
   parsePaperlessSavedView,
   parsePaperlessTag,
   parsePaperlessTaskV10,
@@ -1935,8 +1936,51 @@ test('profile mismatch prevents cross-server advanced operations', () => {
   );
 });
 
+test('rankPdfMergeCandidates puts related PDFs first, honours the search, and caps the list', () => {
+  const base = { source: 'remote', status: 'ready', mimeType: 'application/pdf', canEdit: true, tags: [] };
+  const current = { ...base, remoteId: 1, title: 'Invoice Garrec 2024-11', correspondentId: 'c-garrec', documentTypeId: 't-invoice', created: '2024-11-05', added: '2024-11-06' };
+  const documents = [
+    current,
+    { ...base, remoteId: 2, title: 'Zebra note', added: '2025-01-01' },
+    { ...base, remoteId: 3, title: 'Invoice Garrec 2024-10', correspondentId: 'c-garrec', documentTypeId: 't-invoice', created: '2024-10-05', added: '2024-10-06' },
+    { ...base, remoteId: 4, title: 'Quote Garrec 2022-01', correspondentId: 'c-garrec', created: '2022-01-05', added: '2022-01-06' },
+    { ...base, remoteId: 5, title: 'Élève certificate', correspondent: 'École', tags: ['school'], added: '2024-12-01' },
+    { ...base, remoteId: 6, title: 'Not a PDF', mimeType: 'image/png', correspondentId: 'c-garrec', added: '2025-02-01' },
+    { ...base, remoteId: 7, title: 'Read only', canEdit: false, correspondentId: 'c-garrec', added: '2025-02-01' },
+  ];
+
+  assert.deepEqual(
+    rankPdfMergeCandidates(current, documents).map((document) => document.remoteId),
+    [3, 4, 2, 5],
+  );
+  assert.deepEqual(
+    rankPdfMergeCandidates(current, documents, 'ecole eleve').map((document) => document.remoteId),
+    [5],
+  );
+  assert.deepEqual(
+    rankPdfMergeCandidates(current, documents, 'garrec', 1).map((document) => document.remoteId),
+    [3],
+  );
+  assert.deepEqual(rankPdfMergeCandidates(current, documents, 'nothing here'), []);
+});
+
 test('a server outage cannot become a cached empty set of capabilities', async () => {
   const { client, requests } = mockClient(() => ({ status: 503, headers: {}, data: null }));
   await assert.rejects(discoverPaperlessCapabilities(client), /capabilit/i);
   assert.deepEqual(requests.map(({ path }) => path), ['/api/schema/', '/api/ui_settings/']);
+});
+
+test('merge search reaches older matches beyond the first 24 without duplicates or unauthorized files', () => {
+  const current = { remoteId: 1, source: 'remote', status: 'archived', mimeType: 'application/pdf', canEdit: true, title: 'Cover' };
+  const docs = Array.from({ length: 60 }, (_, i) => ({
+    ...current, remoteId: i + 2, title: 'École', tags: ['Zürich'],
+    added: new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
+  }));
+  const library = [current, ...docs, docs[0], { ...docs[0], remoteId: 99, canEdit: false },
+    { ...docs[0], remoteId: 98, status: 'processing' }];
+  const results = rankPdfMergeCandidates(current, library, ' ZURICH   ecole ');
+  assert.equal(results.length, 60);
+  assert.equal(results[0].remoteId, 61);
+  assert.equal(results.at(-1).remoteId, 2);
+  assert.equal(rankPdfMergeCandidates(current, library).length, 60);
 });
