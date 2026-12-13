@@ -8,9 +8,7 @@ import ts from 'typescript';
 
 const picker = new URL('../src/components/document-pdf-merge-selection.tsx', import.meta.url);
 const mocks = {
-  'expo-crypto': 'export const CryptoDigestAlgorithm={}, digestStringAsync=null;',
-  'expo-file-system': 'export const File=null, Paths=null;',
-  'expo-image': "export const Image='image';",
+  '@/components/secure-document-thumbnail': "export const SecureDocumentThumbnail='thumbnail';",
   'lucide-react-native': "export const Check='check', FileStack='stack', Search='search', X='clear';",
   'react-native': `
     export const ActivityIndicator='spinner', Text='text', TextInput='input', View='view';
@@ -20,12 +18,6 @@ const mocks = {
   '@/components/motion': "export const MotionPressable='press';",
   '@/constants/theme': 'export const createThemedStyleSheet=s=>s, fonts={}, palette={}, radii={};',
   '@/i18n': 'export const useI18n=()=>({t:key=>key,formatNumber:String,formatDate:String});',
-  '@/i18n/runtime': 'export const translateRuntime=String;',
-  '@/lib/paperless': `
-    export const usesNativeMutualTls=()=>false, getPaperlessDocumentUrl=()=>'/thumb',
-      paperlessCredentialFileHeaders=()=>({}), downloadPaperlessFileWithCredentials=null;
-  `,
-  '@/lib/download-policy': 'export const MAX_THUMBNAIL_DOWNLOAD_BYTES=100;',
 };
 const hooks = registerHooks({
   resolve(name, context, next) {
