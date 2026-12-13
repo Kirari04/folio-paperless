@@ -47,6 +47,7 @@ export function ExternalRoutingGateway() {
     connected,
     documents,
     isBootstrapping,
+    restoringCredentials,
     profiles,
     switchProfile,
   } = useApp();
@@ -62,13 +63,13 @@ export function ExternalRoutingGateway() {
   }, []);
 
   const navigationState = useCallback((): ExternalNavigationState => ({
-    bootstrap: isBootstrapping ? 'pending' : 'ready',
+    bootstrap: isBootstrapping || restoringCredentials ? 'pending' : 'ready',
     profileSelection: promptingProfile.current ? 'pending' : 'ready',
     biometric: 'unlocked',
     authenticated: connected,
     activeProfileId: activeProfile?.id ?? null,
     knownProfileIds: profiles.map((profile) => profile.id),
-  }), [activeProfile?.id, connected, isBootstrapping, profiles]);
+  }), [activeProfile?.id, connected, isBootstrapping, profiles, restoringCredentials]);
 
   const documentAccess = useCallback(async (
     profileId: string,
