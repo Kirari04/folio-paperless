@@ -39,6 +39,7 @@ import { OsSearchRuntimeGateway } from '@/components/os-search-runtime-gateway';
 import { UpdateOverlay } from '@/components/update-overlay';
 import { createThemedStyleSheet, fonts, palette, radii } from '@/constants/theme';
 import { AppProvider, useApp } from '@/context/app-context';
+import { DocumentThumbnailProvider } from '@/context/document-thumbnail-context';
 import { AppPrivacyProvider } from '@/context/app-privacy-context';
 import { UpdateProvider } from '@/context/update-context';
 import { I18nProvider, useI18n } from '@/context/ui-preferences-context';
@@ -290,7 +291,9 @@ function ProtectedAppRuntime({ lockEnabled }: { lockEnabled: boolean }) {
         importantForAccessibility={!appActive || showLock ? 'no-hide-descendants' : 'auto'}
         style={styles.protectedRoot}>
         <AppPrivacyProvider value={privacyState}>
-          <AppNavigator />
+          <DocumentThumbnailProvider contentPrivate={!appActive || showLock}>
+            <AppNavigator />
+          </DocumentThumbnailProvider>
         </AppPrivacyProvider>
         {appActive && !showLock && (
           <>

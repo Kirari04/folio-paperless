@@ -341,7 +341,7 @@ test('PDF operation UI and submission mirror Paperless change, add, delete, and 
   ]);
 
   assert.match(selectionSource, /isChangeAuthorizedPdfMergeDocument\(document\)/);
-  assert.match(selectionSource, /selectedIds\.every\(\(documentId\) => candidateIds\.has\(documentId\)\)/);
+  assert.match(selectionSource, /selectedIds\.every\(\(documentId\) => authorized\.has\(documentId\)\)/);
   assert.match(selectionSource, /if \(!canSubmitMerge\) return;[\s\S]*onMerge\(\[\.\.\.selectedIds\]\)/);
   assert.match(workspaceSource, /capabilities\?\.permissions\.document\.change === true/);
   assert.match(workspaceSource, /pdfAccess\?\.canChange === true/);

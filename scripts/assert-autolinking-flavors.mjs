@@ -11,7 +11,7 @@ export const DEVELOPMENT_CLIENT_PACKAGES = [
   'expo-dev-menu-interface',
 ];
 export const STORE_AUTOLINKING_EXCLUSIONS = [UPDATER_PACKAGE, ...DEVELOPMENT_CLIENT_PACKAGES];
-export const SHARED_LOCAL_MODULES = ['folio-mtls', 'folio-platform'];
+export const SHARED_LOCAL_MODULES = ['folio-mtls', 'folio-platform', 'folio-pdf-pages'];
 
 const PROJECT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PACKAGE_PATH = path.join(PROJECT_ROOT, 'package.json');
