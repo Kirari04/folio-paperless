@@ -22,6 +22,7 @@ import {
   requireBiometricSupport,
   setRuntimeNotificationPreferences,
 } from '@/lib/device-features';
+import { credentialsForPublication, sameCredentialContext } from '@/lib/credential-context';
 import { savePaperlessDocument, sharePaperlessDocument } from '@/lib/document-files';
 import { submitPersistentBulkTask } from '@/lib/bulk-document-controller';
 import {
@@ -634,27 +635,11 @@ function profileDisplayName(serverUrl: string) {
   }
 }
 
-function normalizedCredentialHeaders(headers?: Record<string, string>) {
-  return Object.entries(headers ?? {})
-    .map(([name, value]) => [name.toLowerCase(), value] as const)
-    .sort(([left], [right]) => left.localeCompare(right));
-}
-
 function credentialContextsMatch(
   left: PaperlessCredentials,
   right: PaperlessCredentials,
 ) {
-  try {
-    return left.profileId === right.profileId
-      && normalizeServerUrl(left.serverUrl) === normalizeServerUrl(right.serverUrl)
-      && left.token === right.token
-      && left.clientIdentityRef === right.clientIdentityRef
-      && (left.authorizationScheme ?? 'Token') === (right.authorizationScheme ?? 'Token')
-      && JSON.stringify(normalizedCredentialHeaders(left.customHeaders))
-        === JSON.stringify(normalizedCredentialHeaders(right.customHeaders));
-  } catch {
-    return false;
-  }
+  return sameCredentialContext(left, right);
 }
 
 async function credentialsForProfile(
@@ -1048,11 +1033,15 @@ export function AppProvider({ children }: PropsWithChildren) {
     nextCredentials: PaperlessCredentials | null,
     options: { networkReady?: boolean } = {},
   ) => {
-    foregroundCredentialBinding.current = nextCredentials
-      ? { generation: profileGeneration.current, credentials: nextCredentials }
+    const published = credentialsForPublication(
+      foregroundCredentialBinding.current?.credentials ?? null,
+      nextCredentials,
+    );
+    foregroundCredentialBinding.current = published
+      ? { generation: profileGeneration.current, credentials: published }
       : null;
-    setNetworkCredentialsReady(!!nextCredentials && options.networkReady !== false);
-    setCredentials(nextCredentials);
+    setNetworkCredentialsReady(!!published && options.networkReady !== false);
+    setCredentials(published);
   }, []);
 
   const refreshProfileOwnership = useCallback(async () => {
