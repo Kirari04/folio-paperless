@@ -21,7 +21,9 @@ test('visible tag hierarchy creates stable paths, depth, reverse children, and i
     { remoteId: 2, pathLabel: 'Finance / Invoices', depth: 1, parentRemoteId: 1, childRemoteIds: [3] },
     { remoteId: 3, pathLabel: 'Finance / Invoices / 2026', depth: 2, parentRemoteId: 2, childRemoteIds: [] },
   ]);
+  assert.equal(tags[0].isInboxTag, undefined);
   assert.equal(tags[1].isInboxTag, true);
+  assert.equal(buildVisibleTagOptions([{ id: 4, name: 'Inbox', is_inbox_tag: false }])[0].isInboxTag, false);
 });
 
 test('missing parents and cycles cannot leak ancestor identities or unsafe paths', () => {

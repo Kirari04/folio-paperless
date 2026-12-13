@@ -6,7 +6,7 @@ import {
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { LockKeyhole } from 'lucide-react-native';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -40,6 +40,7 @@ import { UpdateOverlay } from '@/components/update-overlay';
 import { createThemedStyleSheet, fonts, palette, radii } from '@/constants/theme';
 import { AppProvider, useApp } from '@/context/app-context';
 import { DocumentThumbnailProvider } from '@/context/document-thumbnail-context';
+import { AppPrivacyProvider } from '@/context/app-privacy-context';
 import { UpdateProvider } from '@/context/update-context';
 import { I18nProvider, useI18n } from '@/context/ui-preferences-context';
 import {
@@ -197,6 +198,10 @@ function ProtectedAppRuntime({ lockEnabled }: { lockEnabled: boolean }) {
   );
   const appActive = lockState.appState === 'active';
   const showLock = lockEnabled && lockState.locked;
+  const privacyState = useMemo(
+    () => ({ appActive, locked: showLock }),
+    [appActive, showLock],
+  );
 
   const publishLockState = useCallback(() => {
     setLockState(lockController.snapshot());
@@ -285,15 +290,11 @@ function ProtectedAppRuntime({ lockEnabled }: { lockEnabled: boolean }) {
         accessibilityElementsHidden={!appActive || showLock}
         importantForAccessibility={!appActive || showLock ? 'no-hide-descendants' : 'auto'}
         style={styles.protectedRoot}>
-        {/*
-          Real document thumbnails are document previews, so the lock that keeps
-          previews private also holds them back: while it is up, every card
-          paints its illustrated paper instead. The privacy curtain covers the
-          recent-apps switcher on its own, above this subtree.
-        */}
-        <DocumentThumbnailProvider contentPrivate={showLock}>
-          <AppNavigator />
-        </DocumentThumbnailProvider>
+        <AppPrivacyProvider value={privacyState}>
+          <DocumentThumbnailProvider contentPrivate={!appActive || showLock}>
+            <AppNavigator />
+          </DocumentThumbnailProvider>
+        </AppPrivacyProvider>
         {appActive && !showLock && (
           <>
             <ExternalRoutingGateway />

@@ -376,7 +376,7 @@ function parseHttpsUrl(value: string, field: string): URL {
   return url;
 }
 
-function parseOidcIssuer(value: string, field: string): URL {
+export function parseOidcIssuer(value: string, field: string): URL {
   const url = parseHttpsUrl(value, field);
   if (url.search) {
     throw new OidcValidationError(
@@ -813,7 +813,11 @@ export type NativeMtlsCapabilityErrorCode =
   | 'client-identity-expired'
   | 'client-identity-origin-mismatch'
   | 'client-identity-request-canceled'
-  | 'client-identity-request-failed';
+  | 'client-identity-request-failed'
+  /** The native transport could not reach the server (DNS, refused, offline). */
+  | 'client-identity-request-unreachable'
+  /** The native transport gave up waiting for the server. */
+  | 'client-identity-request-timed-out';
 
 export class NativeMtlsCapabilityError extends Error {
   readonly code: NativeMtlsCapabilityErrorCode;

@@ -97,14 +97,15 @@ test('the cache key is stable and scoped to the profile, the server, and the doc
   ]) {
     assert.notEqual(seed, documentThumbnailCacheSeed(other));
   }
-  assert.equal(
-    documentThumbnailImageCacheKey({ profileKey: 'profile-a', documentId: 41 }),
-    'folio-thumb-profile-a-41',
-  );
-  assert.notEqual(
-    documentThumbnailImageCacheKey({ profileKey: 'profile-b', documentId: 41 }),
-    documentThumbnailImageCacheKey({ profileKey: 'profile-a', documentId: 41 }),
-  );
+  const image = { profileKey: 'profile-a', documentId: 41, remoteUri: 'https://paper.example/a/api/documents/41/thumb/' };
+  for (const change of [
+    { profileKey: 'profile-b' },
+    { documentId: 42 },
+    { remoteUri: 'https://other.example/a/api/documents/41/thumb/' },
+    { remoteUri: 'https://paper.example/b/api/documents/41/thumb/' },
+  ]) {
+    assert.notEqual(documentThumbnailImageCacheKey(image), documentThumbnailImageCacheKey({ ...image, ...change }));
+  }
 });
 
 test('an unparsable stored server URL still separates two servers', () => {
@@ -143,7 +144,7 @@ test('the card renderer consults the policy instead of reimplementing it', async
   assert.match(context, /enabled: preferencesReady && preferences\.realThumbnails/);
 
   const app = await readFile(new URL('../src/App.tsx', import.meta.url), 'utf8');
-  assert.match(app, /<DocumentThumbnailProvider contentPrivate=\{showLock\}>/);
+  assert.match(app, /<DocumentThumbnailProvider contentPrivate=\{!appActive \|\| showLock\}>/);
 
   const shared = await readFile(
     new URL('../src/components/secure-document-thumbnail.tsx', import.meta.url),

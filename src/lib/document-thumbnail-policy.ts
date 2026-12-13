@@ -110,8 +110,9 @@ export function documentThumbnailCacheFileName(digest: string, lease: string): s
 
 /** Memory-cache key for the header-authenticated `expo-image` source. */
 export function documentThumbnailImageCacheKey(input: {
+  remoteUri: string;
   profileKey: string;
   documentId: number;
 }): string {
-  return `folio-thumb-${input.profileKey}-${input.documentId}`;
+  return JSON.stringify(['folio-thumb', input.profileKey, input.documentId, input.remoteUri]);
 }

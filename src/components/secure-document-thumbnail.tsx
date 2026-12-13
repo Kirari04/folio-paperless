@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { createThemedStyleSheet } from '@/constants/theme';
+import { useDocumentThumbnailAccess } from '@/context/document-thumbnail-context';
 import { translateRuntime } from '@/i18n/runtime';
 import {
   documentThumbnailCacheFileName,
@@ -49,29 +50,39 @@ let nextThumbnailLease = 0;
  * The caller decides what stands in for the image: the merge rail uses a small
  * spinner, a document card uses its illustrated paper.
  */
-export function SecureDocumentThumbnail({
+export function SecureDocumentThumbnail(props: SecureDocumentThumbnailProps) {
+  const { credentials, documentId, fallback, style } = props;
+  const { contentPrivate, enabled } = useDocumentThumbnailAccess();
+  if (contentPrivate || !enabled) return <View style={style}>{fallback}</View>;
+
+  // Remount the native image and its callbacks when a row changes identity.
+  const remoteUri = getPaperlessDocumentUrl(credentials, documentId, 'thumb');
+  const key = documentThumbnailImageCacheKey({
+    documentId,
+    profileKey: credentials.profileId || 'missing-profile',
+    remoteUri,
+  });
+  return <ThumbnailImage {...props} key={key} cacheKey={key} remoteUri={remoteUri} />;
+}
+
+function ThumbnailImage({
+  cacheKey,
+  remoteUri,
   credentials,
   documentId,
   fallback,
   pendingFallback,
   style,
   title,
-}: SecureDocumentThumbnailProps) {
+}: SecureDocumentThumbnailProps & { cacheKey: string; remoteUri: string }) {
   const nativeMutualTls = usesNativeMutualTls(credentials);
-  const remoteUri = getPaperlessDocumentUrl(credentials, documentId, 'thumb');
   const profileKey = credentials.profileId || 'missing-profile';
   const serverOrigin = documentThumbnailServerOrigin(credentials.serverUrl);
   const headers = useMemo(() => paperlessCredentialFileHeaders(credentials), [credentials]);
-  const identity = `${profileKey}\n${remoteUri}`;
   const [state, setState] = useState<{
-    identity: string;
     load: DocumentThumbnailLoadState;
     localUri: string | null;
-  }>({ identity, load: 'pending', localUri: null });
-
-  // A recycled row can be handed another document; its predecessor's image must
-  // not be shown for even one frame under the new title.
-  if (state.identity !== identity) setState({ identity, load: 'pending', localUri: null });
+  }>({ load: 'pending', localUri: null });
 
   useEffect(() => {
     if (!nativeMutualTls) return;
@@ -104,11 +115,11 @@ export function SecureDocumentThumbnail({
       ) {
         throw new Error(translateRuntime('runtimeError.thumbnailUnavailable'));
       }
-      if (mounted) setState((current) => ({ ...current, localUri: destination.uri }));
+      if (mounted) setState((current) => ({ ...current, load: 'pending', localUri: destination.uri }));
       else if (destination.exists) destination.delete();
     }).catch((error) => {
-      if (!mounted && localFile?.exists) localFile.delete();
-      else if (!(error instanceof Error && error.name === 'AbortError')) {
+      if (localFile?.exists) localFile.delete();
+      if (mounted && !(error instanceof Error && error.name === 'AbortError')) {
         setState((current) => ({ ...current, load: 'failed' }));
       }
     });
@@ -125,9 +136,9 @@ export function SecureDocumentThumbnail({
       : {
         uri: remoteUri,
         headers,
-        cacheKey: documentThumbnailImageCacheKey({ documentId, profileKey }),
+        cacheKey,
       },
-    [documentId, headers, profileKey, remoteUri, state.localUri],
+    [cacheKey, headers, remoteUri, state.localUri],
   );
   const presentation = resolveDocumentThumbnailPresentation({
     allowed: true,
@@ -140,7 +151,7 @@ export function SecureDocumentThumbnail({
       {readyForImage && (
         <Image
           accessibilityLabel={title}
-          cachePolicy={state.localUri ? 'none' : 'memory'}
+          cachePolicy={state.localUri || !credentials.profileId ? 'none' : 'memory'}
           contentFit="cover"
           onError={() => setState((current) => ({ ...current, load: 'failed' }))}
           onLoad={() => setState((current) => ({ ...current, load: 'ready' }))}

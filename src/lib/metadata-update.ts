@@ -12,6 +12,7 @@ import type {
   PersistentMetadataUpdate,
   PersistentTask,
 } from '../types/tasks.ts';
+import { inboxStatusFromTags } from './inbox-tag.ts';
 
 const METADATA_FIELDS = [
   'title',
@@ -111,6 +112,7 @@ export function sanitizeMetadataPatch(changes: DocumentChanges): PersistentMetad
     const byId = new Map<number, PersistentMetadataOption>();
     for (const tag of changes.tags) {
       const normalized = sanitizeOption(tag, 'Tag');
+      if (typeof tag.isInboxTag === 'boolean') normalized.isInboxTag = tag.isInboxTag;
       byId.set(normalized.remoteId, normalized);
     }
     patch.tags = [...byId.values()].sort((left, right) => left.remoteId - right.remoteId);
@@ -132,7 +134,11 @@ function optionForDocument(
 ): PersistentMetadataOption | null {
   const option = options.find((candidate) => candidate.id === id);
   return option?.remoteId
-    ? { remoteId: option.remoteId, name: option.name }
+    ? {
+        remoteId: option.remoteId,
+        name: option.name,
+        ...(typeof option.isInboxTag === 'boolean' ? { isInboxTag: option.isInboxTag } : {}),
+      }
     : null;
 }
 
@@ -238,14 +244,14 @@ export function applyMetadataPatch(
       ? document.archiveSerialNumber
       : changes.archiveSerialNumber,
     customFields: changes.customFields ?? document.customFields,
-    status: tags
-      ? tags.some((tag) => tag.name.toLocaleLowerCase() === 'inbox') ? 'inbox' : 'archived'
-      : document.status,
+    status: tags ? inboxStatusFromTags(tags) : document.status,
   };
 }
 
 function canonical(value: unknown) {
-  return JSON.stringify(value);
+  // Tag classification is catalog metadata. Old queued edits lack this hint,
+  // and a server-side flag change does not change the document's tag list.
+  return JSON.stringify(value, (key, entry) => key === 'isInboxTag' ? undefined : entry);
 }
 
 export function metadataPatchMatches(

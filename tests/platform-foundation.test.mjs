@@ -603,9 +603,23 @@ test('config plugin emits three matching native shortcuts', () => {
 test('config plugin supplies Android defaults for every cross-platform locale key', () => {
   const defaults = platformPlugin.createAndroidLocaleFallbackStringsXml();
   const shortcuts = platformPlugin.createAndroidShortcutStringsXml();
-  for (const localePath of ['../assets/locales/en.json', '../assets/locales/de.json']) {
+  const expoManaged = platformPlugin.ANDROID_EXPO_MANAGED_LOCALE_KEYS;
+  // Expo already writes the unqualified app_name default from the config name;
+  // a second default resource would make the Android resource merge fail.
+  assert.deepEqual([...expoManaged], ['app_name']);
+  for (const key of expoManaged) {
+    assert.doesNotMatch(`${defaults}\n${shortcuts}`, new RegExp(`name=["']${key}["']`));
+    assert.equal(Object.hasOwn(platformPlugin.ANDROID_LOCALE_FALLBACKS, key), false);
+  }
+  for (const localePath of [
+    '../assets/locales/en.json',
+    '../assets/locales/de.json',
+    '../assets/locales/fr.json',
+  ]) {
     const locale = JSON.parse(fs.readFileSync(new URL(localePath, import.meta.url), 'utf8'));
+    assert.equal(typeof locale.android.app_name, 'string');
     for (const key of Object.keys(locale.android)) {
+      if (expoManaged.includes(key)) continue;
       assert.match(`${defaults}\n${shortcuts}`, new RegExp(`name=["']${key}["']`));
     }
   }

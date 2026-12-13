@@ -107,7 +107,7 @@ export function buildVisibleTagOptions(items: VisibleTagRecord[]): PaperlessOpti
       depth: path.depth,
       ...(path.valid && parentId !== null ? { parentRemoteId: parentId } : {}),
       childRemoteIds: path.valid ? childrenById.get(item.id) ?? [] : [],
-      isInboxTag: item.is_inbox_tag === true,
+      ...(typeof item.is_inbox_tag === 'boolean' ? { isInboxTag: item.is_inbox_tag } : {}),
     };
   });
 }
