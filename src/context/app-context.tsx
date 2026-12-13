@@ -275,8 +275,8 @@ const profileDataRemovalTransaction: ProfileDataRemovalTransaction = {
 };
 const metadataUpdateController = new MetadataUpdateController(folioRepository);
 const defaultPreferences: AppPreferences = {
-  biometricLock: false,
   autoLaunchScanner: true,
+  biometricLock: false,
   processingNotifications: false,
   notificationPrivacy: 'redacted',
   osSearchEnabled: false,

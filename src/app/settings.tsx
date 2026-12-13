@@ -472,6 +472,7 @@ export default function SettingsScreen() {
             subtitle={t('settings.autoLaunchScannerSubtitle')}
             trailing={
               <Switch
+                accessibilityLabel={t('settings.autoLaunchScannerTitle')}
                 disabled={preferenceSaving === 'autoLaunchScanner'}
                 onValueChange={(value) => togglePreference('autoLaunchScanner', value)}
                 trackColor={{ false: colors.lineStrong, true: colors.ink }}
