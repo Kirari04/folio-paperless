@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, Copy, Pencil, Plus, Save, Trash2 } from 'lucide-react-native';
+import { Check, ChevronLeft, Copy, Pencil, Plus, RotateCcw, Save, Trash2 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -14,7 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MotionPressable as Pressable, hapticFeedback } from '@/components/motion';
 import { IntakeRejectionList } from '@/components/intake-rejection-list';
 import { createThemedStyleSheet, fonts, palette, radii, shadows } from '@/constants/theme';
-import { useApp } from '@/context/app-context';
+import { appSessionStartedAt, useApp } from '@/context/app-context';
 import { useI18n, type TranslationKey } from '@/i18n';
 import { presentRuntimeError } from '@/i18n/error-presentation';
 import { sanitizeIntakeFilename } from '@/lib/intake';
@@ -27,6 +27,12 @@ import {
   uploadMetadataFieldProvenance,
   validateUploadMetadata,
 } from '@/lib/upload-metadata';
+import {
+  availableUploadDetails,
+  previousUploadDetails,
+  undoUploadDetails,
+  type UploadBatchPrefill,
+} from '@/lib/upload-batch-prefill';
 import { useLocalSearchParams, useRouter } from '@/lib/router';
 import type { PaperlessOption } from '@/types/document';
 import {
@@ -281,6 +287,23 @@ export default function IntakeScreen() {
 
   const selected = batch.find((task) => task.id === selectedId) ?? batch[0];
   const draft = selected ? drafts[selected.id] ?? selected.metadata : undefined;
+  const [appliedDetails, setAppliedDetails] = useState<Record<string, UploadBatchPrefill>>({});
+  const [expiredAt, setExpiredAt] = useState(0);
+  const previous = useMemo(() => activeProfile && previousUploadDetails(
+    tasks, activeProfile.id, appSessionStartedAt,
+  ), [activeProfile, tasks]);
+  const expiresAt = previous?.expiresAt;
+  useEffect(() => {
+    if (!expiresAt) return;
+    const timer = setTimeout(() => setExpiredAt(expiresAt), Math.max(0, expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [expiresAt]);
+  const applied = selected && appliedDetails[selected.id];
+  const offered = previous && previous.expiresAt > expiredAt && draft
+    ? availableUploadDetails(previous.metadata, draft, catalog)
+    : {};
+  const detailFields = Object.keys(applied ?? offered) as (keyof UploadBatchPrefill)[];
+
   const activeUploadPresets = useMemo(
     () => uploadPresets.filter((preset) => preset.profileId === activeProfile?.id),
     [activeProfile?.id, uploadPresets],
@@ -614,6 +637,39 @@ export default function IntakeScreen() {
             </Pressable>
             <Text style={styles.help}>{t('intake.perFileCopy')}</Text>
           </>
+        )}
+
+        {uploadAllowed && selected.stage === 'preparing' && selected.profileId === activeProfile?.id && detailFields.length > 0 && (
+          <View style={styles.previousDetails}>
+            <View style={styles.headerCopy}>
+              <Text style={styles.sectionTitle}>{t(applied ? 'intake.detailsApplied' : 'intake.previousDetails')}</Text>
+              <Text style={styles.help}>
+                {formatList(detailFields.map(field => t(uploadFieldLabelKeys[field])))}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              style={styles.detailsAction}
+              onPress={() => {
+                if (applied) {
+                  updateSelected(undoUploadDetails(draft, applied));
+                  setAppliedDetails(current => {
+                    const next = { ...current };
+                    delete next[selected.id];
+                    return next;
+                  });
+                } else {
+                  if (!previous || previous.expiresAt <= Date.now()) return;
+                  updateSelected({ ...draft, ...offered });
+                  setAppliedDetails(current => ({ ...current, [selected.id]: offered }));
+                }
+                void hapticFeedback('selection');
+              }}>
+              {applied ? <RotateCcw color={palette.ink} size={16} /> : <Copy color={palette.ink} size={16} />}
+              <Text style={styles.secondaryText}>{t(applied ? 'intake.undoDetails' : 'intake.useDetails')}</Text>
+            </Pressable>
+          </View>
         )}
 
         {!!activeUploadPresets.length && (
@@ -1075,6 +1131,8 @@ const styles = createThemedStyleSheet({
   clearText: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, fontWeight: '800' },
   permissionWarning: { color: palette.danger, fontFamily: fonts.sans, fontSize: 11, lineHeight: 16, fontWeight: '800' },
   disabled: { opacity: 0.45 },
+  previousDetails: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: radii.md, backgroundColor: palette.limeSurface },
+  detailsAction: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: radii.pill, backgroundColor: palette.paper },
   secondaryButton: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: radii.md, backgroundColor: palette.paper },
   secondaryText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '900' },
   primaryButton: { minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: radii.md, backgroundColor: palette.lime },
