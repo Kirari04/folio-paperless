@@ -62,6 +62,14 @@ cd android
 ./gradlew :app:assembleDebug --no-daemon
 ```
 
+To reproduce the Android CI job, run `NODE_ENV=development ./scripts/ci-android-debug.sh`
+from the repository root after prebuild with `JAVA_HOME` pointing to JDK 17. The script temporarily
+removes React Native's Foojay resolver declaration because CI supplies that toolchain. It restores
+the settings file on exit. Check the declaration and requested JDK when upgrading React Native.
+
+PR builds read the Gradle cache. Pushes to `dev` that change Android build inputs run the Android
+job to refresh that cache. Transient download errors get two retries, after 10 and 20 seconds.
+
 The Android folder is generated and ignored. Do not commit native build output, credentials, or
 signing material. Add screenshots or a recording to the pull request for visible UI changes.
 
