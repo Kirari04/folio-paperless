@@ -1934,3 +1934,9 @@ test('profile mismatch prevents cross-server advanced operations', () => {
     /different connection profile/,
   );
 });
+
+test('a server outage cannot become a cached empty set of capabilities', async () => {
+  const { client, requests } = mockClient(() => ({ status: 503, headers: {}, data: null }));
+  await assert.rejects(discoverPaperlessCapabilities(client), /capabilit/i);
+  assert.deepEqual(requests.map(({ path }) => path), ['/api/schema/', '/api/ui_settings/']);
+});
