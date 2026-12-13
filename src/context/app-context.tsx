@@ -22,6 +22,7 @@ import {
   requireBiometricSupport,
   setRuntimeNotificationPreferences,
 } from '@/lib/device-features';
+import { credentialsForPublication, sameCredentialContext } from '@/lib/credential-context';
 import { savePaperlessDocument, sharePaperlessDocument } from '@/lib/document-files';
 import { submitPersistentBulkTask } from '@/lib/bulk-document-controller';
 import {
@@ -217,6 +218,7 @@ import { overlayPendingMetadataUpdates } from '@/lib/metadata-update';
 import { OfflineSyncCoordinator, type SyncTrigger } from '@/lib/offline-sync';
 import { drainOfflineDownloads } from '@/lib/offline-download-worker';
 import { dispatchTaskNotification } from '@/lib/task-notification-outbox';
+import { inboxStatusFromTags, isInboxTagOption } from '@/lib/inbox-tag';
 
 const PREFERENCES_KEY = 'folio.preferences';
 const platformStore = createPlatformStringStore();
@@ -272,8 +274,12 @@ const profileDataRemovalTransaction: ProfileDataRemovalTransaction = {
   },
 };
 const metadataUpdateController = new MetadataUpdateController(folioRepository);
+export const appSessionStartedAt = Date.now();
+
 const defaultPreferences: AppPreferences = {
+  autoLaunchScanner: true,
   biometricLock: false,
+  realThumbnails: true,
   processingNotifications: false,
   notificationPrivacy: 'redacted',
   osSearchEnabled: false,
@@ -344,6 +350,7 @@ type AppContextValue = {
   connectionInfo: PaperlessConnectionInfo | null;
   creationCapabilities: PaperlessCreationCapabilities;
   isBootstrapping: boolean;
+  restoringCredentials: boolean;
   isSyncing: boolean;
   lastSynced: string;
   syncState: 'demo' | 'cached' | 'syncing' | 'current' | 'offline' | 'error';
@@ -641,27 +648,11 @@ function profileDisplayName(serverUrl: string) {
   }
 }
 
-function normalizedCredentialHeaders(headers?: Record<string, string>) {
-  return Object.entries(headers ?? {})
-    .map(([name, value]) => [name.toLowerCase(), value] as const)
-    .sort(([left], [right]) => left.localeCompare(right));
-}
-
 function credentialContextsMatch(
   left: PaperlessCredentials,
   right: PaperlessCredentials,
 ) {
-  try {
-    return left.profileId === right.profileId
-      && normalizeServerUrl(left.serverUrl) === normalizeServerUrl(right.serverUrl)
-      && left.token === right.token
-      && left.clientIdentityRef === right.clientIdentityRef
-      && (left.authorizationScheme ?? 'Token') === (right.authorizationScheme ?? 'Token')
-      && JSON.stringify(normalizedCredentialHeaders(left.customHeaders))
-        === JSON.stringify(normalizedCredentialHeaders(right.customHeaders));
-  } catch {
-    return false;
-  }
+  return sameCredentialContext(left, right);
 }
 
 async function credentialsForProfile(
@@ -792,11 +783,7 @@ function applyDocumentChanges(document: DocumentItem, changes: DocumentChanges):
         ? document.archiveSerialNumber
         : changes.archiveSerialNumber,
     customFields: changes.customFields ?? document.customFields,
-    status: tags
-      ? tags.some((tag) => tag.name.toLocaleLowerCase() === 'inbox')
-        ? 'inbox'
-        : 'archived'
-      : document.status,
+    status: tags ? inboxStatusFromTags(tags) : document.status,
   };
 }
 
@@ -1013,6 +1000,7 @@ export function AppProvider({ children }: PropsWithChildren) {
   const [creationCapabilities, setCreationCapabilities] =
     useState<PaperlessCreationCapabilities>(demoCreationCapabilities);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
+  const [restoringCredentials, setRestoringCredentials] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSynced, setLastSynced] = useState('');
   const [syncState, setSyncState] = useState<AppContextValue['syncState']>('demo');
@@ -1059,11 +1047,15 @@ export function AppProvider({ children }: PropsWithChildren) {
     nextCredentials: PaperlessCredentials | null,
     options: { networkReady?: boolean } = {},
   ) => {
-    foregroundCredentialBinding.current = nextCredentials
-      ? { generation: profileGeneration.current, credentials: nextCredentials }
+    const published = credentialsForPublication(
+      foregroundCredentialBinding.current?.credentials ?? null,
+      nextCredentials,
+    );
+    foregroundCredentialBinding.current = published
+      ? { generation: profileGeneration.current, credentials: published }
       : null;
-    setNetworkCredentialsReady(!!nextCredentials && options.networkReady !== false);
-    setCredentials(nextCredentials);
+    setNetworkCredentialsReady(!!published && options.networkReady !== false);
+    setCredentials(published);
   }, []);
 
   const refreshProfileOwnership = useCallback(async () => {
@@ -1759,9 +1751,14 @@ export function AppProvider({ children }: PropsWithChildren) {
       try {
         const savedPreferences = await loadStoredValue<AppPreferences>(PREFERENCES_KEY);
         if (!active) return;
-        const restoredPreferences = savedPreferences
+        const merged = savedPreferences
           ? { ...defaultPreferences, ...savedPreferences }
           : defaultPreferences;
+        // A blob written before a preference existed, or one whose file was
+        // tampered with, must not hand a non-boolean to the card renderer.
+        const restoredPreferences: AppPreferences = typeof merged.realThumbnails === 'boolean'
+          ? merged
+          : { ...merged, realThumbnails: defaultPreferences.realThumbnails };
         setRuntimeNotificationPreferences(
           restoredPreferences.processingNotifications,
           restoredPreferences.notificationPrivacy,
@@ -1860,6 +1857,9 @@ export function AppProvider({ children }: PropsWithChildren) {
         setTotalDocuments(cached?.totalDocuments ?? 0);
         setLastSynced(cached?.lastSyncedAt ?? '');
         setSyncState(cached ? 'cached' : 'syncing');
+        // Render cached content immediately. External links must wait for the
+        // local credential lookup before treating this profile as signed out.
+        setRestoringCredentials(true);
         setIsBootstrapping(false);
 
         let cachedCredentials: PaperlessCredentials;
@@ -1874,6 +1874,7 @@ export function AppProvider({ children }: PropsWithChildren) {
         }
         if (!active) return;
         publishCredentials(cachedCredentials, { networkReady: false });
+        setRestoringCredentials(false);
         let refreshedCredentials: PaperlessCredentials;
         try {
           refreshedCredentials = await credentialsForProfile(profile);
@@ -1894,6 +1895,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       } finally {
         if (active) {
           setPreferencesReady(true);
+          setRestoringCredentials(false);
           setIsBootstrapping(false);
         }
       }
@@ -2722,8 +2724,9 @@ export function AppProvider({ children }: PropsWithChildren) {
       const document = documents.find((item) => item.id === id);
       if (!document) return;
       assertDocumentReady(document);
+      // Remove the server's inbox tags, whatever they are named.
       const remainingTags = catalog.tags.filter(
-        (tag) => document.tagIds.includes(tag.id) && tag.name.toLocaleLowerCase() !== 'inbox',
+        (tag) => document.tagIds.includes(tag.id) && !isInboxTagOption(tag),
       );
       await updateDocument(id, { tags: remainingTags });
       if (activeProfileIdRef.current !== operationProfileId) return;
@@ -4097,6 +4100,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       connectionInfo,
       creationCapabilities,
       isBootstrapping,
+      restoringCredentials,
       isSyncing,
       lastSynced,
       syncState,
@@ -4190,6 +4194,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       updateUploadTask,
       submitUploadTasks,
       isBootstrapping,
+      restoringCredentials,
       isSyncing,
       lastSynced,
       syncState,

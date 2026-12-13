@@ -10,8 +10,10 @@ const screenUrl = new URL('../src/app/scan.tsx', import.meta.url);
 const editorUrl = new URL('../src/components/scan-page-editor.tsx', import.meta.url);
 const privacyUrl = new URL('../src/context/app-privacy-context.tsx', import.meta.url);
 const i18nCoreUrl = new URL('../src/i18n/core.ts', import.meta.url);
-const sourceUrls = new Map([screenUrl, editorUrl, privacyUrl].map((url) => [url.href, url]));
+const schedulerUrl = new URL('../src/lib/scan-auto-launch.ts', import.meta.url);
+const sourceUrls = new Map([screenUrl, editorUrl, privacyUrl, schedulerUrl].map((url) => [url.href, url]));
 const localImports = {
+  '@/lib/scan-auto-launch': schedulerUrl,
   '@/components/scan-page-editor': editorUrl,
   '@/context/app-privacy-context': privacyUrl,
 };
@@ -20,6 +22,7 @@ const host = (...names) => names.map((name) => `export const ${name} = '${name}'
 const stubs = {
   '@react-navigation/native': `
     export { useEffect as useFocusEffect } from '${reactUrl}';
+    export function useIsFocused() { return true; }
     export function useNavigation() { return { setOptions() {} }; }
   `,
   '@shopify/flash-list': `
@@ -38,7 +41,7 @@ const stubs = {
           width: 1080,
           height: 1920,
         }),
-      }));
+      }), []);
       return createElement('CameraView', props);
     });
   `,
@@ -133,7 +136,7 @@ const { ScanPageEditor } = await import(editorUrl.href);
 const { AppPrivacyProvider } = await import(privacyUrl.href);
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-async function mountScanner(t, { playServices = true } = {}) {
+async function mountScanner(t, { playServices = true, autoLaunchScanner = true } = {}) {
   const probe = {
     playServices,
     discards: [],
@@ -151,12 +154,19 @@ async function mountScanner(t, { playServices = true } = {}) {
       profiles: [{ id: 'profile-1', displayName: 'Archive' }],
       profileConfigured: true,
       isBootstrapping: false,
+      preferencesReady: true,
+      preferences: { autoLaunchScanner },
       prepareDocuments: t.mock.fn(),
     },
   };
   globalThis.scanProbe = probe;
   let renderer;
-  await act(async () => { renderer = create(createElement(ScanScreen)); });
+  const screen = (appActive, locked) => createElement(
+    AppPrivacyProvider,
+    { value: { appActive, locked } },
+    createElement(ScanScreen),
+  );
+  await act(async () => { renderer = create(screen(true, false)); });
   t.after(async () => {
     await act(async () => renderer.unmount());
     delete globalThis.scanProbe;
@@ -164,6 +174,7 @@ async function mountScanner(t, { playServices = true } = {}) {
   return {
     ...probe,
     renderer,
+    setPrivacy: (active, locked) => act(async () => renderer.update(screen(active, locked))),
     press: async (label) => act(async () => findButton(renderer, label).props.onPress()),
   };
 }
@@ -174,6 +185,31 @@ function findButton(renderer, label) {
     || button.findAllByType('Text').some((text) => text.props.children === label)
   ));
 }
+
+for (const options of [{ autoLaunchScanner: false }, { playServices: false }]) {
+  test('no automatic smart scan with ' + JSON.stringify(options), async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { launch, press } = await mountScanner(t, options);
+    await act(async () => t.mock.timers.tick(500));
+    assert.equal(launch.mock.callCount(), 0);
+    await press('scan.manualCamera');
+    assert.equal(launch.mock.callCount(), 0);
+  });
+}
+
+test('manual camera releases the preview while inactive or locked and waits for readiness on return', async (t) => {
+  const { renderer, press, setPrivacy } = await mountScanner(t, { autoLaunchScanner: false });
+  await press('scan.manualCamera');
+  await act(async () => renderer.root.findByType('CameraView').props.onCameraReady());
+  assert.equal(findButton(renderer, 'scan.takePicture').props.disabled, false);
+  await setPrivacy(false, false);
+  assert.equal(renderer.root.findAllByType('CameraView').length, 0);
+  await setPrivacy(true, true);
+  assert.equal(renderer.root.findAllByType('CameraView').length, 0);
+  await setPrivacy(true, false);
+  assert.equal(renderer.root.findAllByType('CameraView').length, 1);
+  assert.equal(findButton(renderer, 'scan.takePicture').props.disabled, true);
+});
 
 test('choosing manual capture cancels smart auto-launch and leaves explicit smart scan available', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

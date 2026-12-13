@@ -1,4 +1,4 @@
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { FlashList } from '@shopify/flash-list';
 import { CameraView, useCameraPermissions } from 'expo-camera';
@@ -45,6 +45,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MotionPressable as Pressable, animateLayout, hapticFeedback } from '@/components/motion';
 import { ScanPageEditor } from '@/components/scan-page-editor';
 import { createThemedStyleSheet, fonts, palette, radii, shadows } from '@/constants/theme';
+import { useAppPrivacy } from '@/context/app-privacy-context';
 import { useApp } from '@/context/app-context';
 import { useI18n, type TranslationKey } from '@/i18n';
 import { presentRuntimeError } from '@/i18n/error-presentation';
@@ -63,6 +64,7 @@ import {
   type ScanPage,
   type ScanSession,
 } from '@/lib/document-scanner';
+import { scheduleScannerLaunch } from '@/lib/scan-auto-launch';
 import { useRouter } from '@/lib/router';
 import type { RootStackParamList } from '@/lib/router';
 import type { ConnectionProfile } from '@/lib/auth/profile-store';
@@ -195,8 +197,9 @@ export default function ScanScreen() {
   const cameraRef = useRef<CameraView>(null);
   const mountedRef = useRef(true);
   const scanSessionRef = useRef<ScanSession | null>(null);
+  const focused = useIsFocused();
+  const { appActive, locked } = useAppPrivacy();
   const autoLaunchRef = useRef(false);
-  const autoLaunchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const smartLaunchRef = useRef(false);
   const takingPhotoRef = useRef(false);
   const editingPageRef = useRef(false);
@@ -228,6 +231,8 @@ export default function ScanScreen() {
     profileConfigured,
     importDocument,
     isBootstrapping,
+    preferences,
+    preferencesReady,
     prepareDocuments,
     profiles,
     switchProfile,
@@ -253,17 +258,9 @@ export default function ScanScreen() {
     navigation.setOptions({ gestureEnabled: !isSaving && !isEditingPage });
   }, [isEditingPage, isSaving, navigation]);
 
-  const cancelAutoLaunch = useCallback(() => {
-    autoLaunchRef.current = true;
-    if (autoLaunchTimerRef.current !== null) {
-      clearTimeout(autoLaunchTimerRef.current);
-      autoLaunchTimerRef.current = null;
-    }
-  }, []);
-
   const startSmartScan = useCallback(async () => {
     if (smartLaunchRef.current) return;
-    cancelAutoLaunch();
+    autoLaunchRef.current = true;
     smartLaunchRef.current = true;
     setIsLaunchingSmart(true);
     setScanError(null);
@@ -289,23 +286,20 @@ export default function ScanScreen() {
       smartLaunchRef.current = false;
       if (mountedRef.current) setIsLaunchingSmart(false);
     }
-  }, [cancelAutoLaunch, rememberScanSession, t]);
+  }, [rememberScanSession, t]);
 
-  useFocusEffect(useCallback(() => {
-    if (
-      Platform.OS === 'ios'
-      || preferManual
-      || autoLaunchRef.current
-      || isBootstrapping
-      || profiles.length > 1
-    ) return;
-    const timer = setTimeout(() => void startSmartScan(), 220);
-    autoLaunchTimerRef.current = timer;
-    return () => {
-      clearTimeout(timer);
-      if (autoLaunchTimerRef.current === timer) autoLaunchTimerRef.current = null;
-    };
-  }, [isBootstrapping, preferManual, profiles.length, startSmartScan]));
+  useEffect(() => scheduleScannerLaunch({
+    platform: Platform.OS,
+    ready: preferencesReady && !isBootstrapping && !preferManual,
+    enabled: preferences.autoLaunchScanner,
+    profileCount: profiles.length,
+    focused,
+    appActive,
+    locked,
+  }, autoLaunchRef, startSmartScan), [
+    appActive, focused, isBootstrapping, locked, preferences.autoLaunchScanner,
+    preferManual, preferencesReady, profiles.length, startSmartScan,
+  ]);
 
   async function selectDestination(profileId: string) {
     if (isSaving || switchingProfileId) return;
@@ -346,13 +340,21 @@ export default function ScanScreen() {
 
   function openManualCamera(replaceIndex: number | null = null) {
     if (smartLaunchRef.current || savingRef.current || editingPageRef.current) return;
-    cancelAutoLaunch();
+    autoLaunchRef.current = true;
     animateLayout();
     setScanError(null);
     setCameraReady(false);
     setReplacingPage(replaceIndex);
     setManualMode(true);
   }
+
+  const attachCamera = useCallback((camera: CameraView | null) => {
+    cameraRef.current = camera;
+    if (!camera) {
+      setCameraReady(false);
+      setTorch(false);
+    }
+  }, []);
 
   const closeManualCamera = useCallback(() => {
     if (takingPhotoRef.current) return;
@@ -544,7 +546,7 @@ export default function ScanScreen() {
 
   async function pickFile() {
     if (smartLaunchRef.current || takingPhotoRef.current) return;
-    cancelAutoLaunch();
+    autoLaunchRef.current = true;
     const result = await DocumentPicker.getDocumentAsync({
       copyToCacheDirectory: true,
       multiple: true,
@@ -814,6 +816,7 @@ export default function ScanScreen() {
   }
 
   if (manualMode) {
+    if (!focused || !appActive || locked) return null;
     if (!permission) {
       return (
         <View style={styles.loading}>
@@ -868,7 +871,7 @@ export default function ScanScreen() {
             setCameraReady(false);
             setScanError(message || t('scan.previewError'));
           }}
-          ref={cameraRef}
+          ref={attachCamera}
           style={StyleSheet.absoluteFill}
         />
         <View style={styles.scrimTop} />
@@ -972,7 +975,10 @@ export default function ScanScreen() {
       {!!activeProfile && (
         <DestinationControl
           disabled={isSaving || !!switchingProfileId}
-          onPress={() => setDestinationVisible(true)}
+          onPress={() => {
+            autoLaunchRef.current = true;
+            setDestinationVisible(true);
+          }}
           profile={activeProfile}
           t={t}
         />
