@@ -51,7 +51,7 @@ import {
   hapticFeedback,
   useReducedMotion,
 } from '@/components/motion';
-import { createThemedStyleSheet, fonts, maxContentWidth, palette, radii, shadows } from '@/constants/theme';
+import { createThemedStyleSheet, fonts, maxContentWidth, palette, radii, shadows, useThemedStyles, resolveThemedPalette } from '@/constants/theme';
 import { useApp, useDocumentDetail } from '@/context/app-context';
 import { useI18n } from '@/i18n';
 import { presentRuntimeError, presentRuntimeMessage } from '@/i18n/error-presentation';
@@ -120,7 +120,8 @@ function ProfileBoundDocumentDetailScreen({
   const requestedId = documentId || routeParams.id || '';
   const from = documentFrom || routeParams.from;
   const router = useRouter();
-  const { formatDocumentDate, formatFileSize, formatNumber, t } = useI18n();
+  const { colorScheme, formatDocumentDate, formatFileSize, formatNumber, t } = useI18n();
+  const styles = useThemedStyles(themedStyles, colorScheme);
   const reducedMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
   const {
@@ -856,6 +857,23 @@ function ProfileBoundDocumentDetailScreen({
         refreshing={documentRefreshing}
         safeTop={false}
         showNav={false}>
+        <View style={styles.titleBlock}>
+          <Text style={styles.overline}>{document.documentType.toUpperCase()}</Text>
+          <Pressable
+            accessibilityHint={t('detail.titleEditorHint')}
+            disabled={document.canEdit === false}
+            onPress={() => setEditing(true)}
+            style={styles.titleRow}>
+            <Text style={styles.documentTitle}>{title}</Text>
+            {document.canEdit !== false && <Edit3 color={palette.faint} size={17} />}
+          </Pressable>
+          <Text style={styles.documentSubtitle}>
+            {document.correspondent} · {t('detail.added', {
+              date: formatDocumentDate(document.addedAt ?? document.created),
+            })}
+          </Text>
+        </View>
+
         <View style={styles.previewCard}>
           <Pressable
             accessibilityHint={t('detail.previewHint')}
@@ -864,7 +882,7 @@ function ProfileBoundDocumentDetailScreen({
             haptic="medium"
             onPress={openDocumentPreview}
             pressedScale={0.99}
-            style={[styles.previewBackground, { backgroundColor: document.color }]}>
+            style={styles.previewBackground}>
             {previewReady && !!activeCredentials && !!document.remoteId && !previewFailed
               && !usesNativeMutualTls(activeCredentials) ? (
               <Image
@@ -886,36 +904,7 @@ function ProfileBoundDocumentDetailScreen({
                 style={styles.realPreview}
               />
             ) : (
-            <View style={styles.previewPaper}>
-              <View style={styles.previewPaperHeader}>
-                <View style={[styles.previewLogo, { backgroundColor: document.accent }]} />
-                <View>
-                  <View style={[styles.previewLine, { width: 82 }]} />
-                  <View style={[styles.previewLine, styles.previewLineLight, { width: 52 }]} />
-                </View>
-              </View>
-              <Text style={[styles.previewKind, { color: document.accent }]}>
-                {document.documentType.toUpperCase()}
-              </Text>
-              <View style={styles.previewTotal}>
-                <View>
-                  <View style={[styles.previewLine, { width: 115 }]} />
-                  <View style={[styles.previewLine, styles.previewLineLight, { width: 90 }]} />
-                </View>
-                <View style={[styles.previewAmount, { backgroundColor: document.color }]} />
-              </View>
-              {Array.from({ length: 6 }).map((_, index) => (
-                <View
-                  key={index}
-                  style={[
-                    styles.previewLine,
-                    styles.previewLineLight,
-                    { width: `${88 - ((index * 9) % 33)}%` },
-                  ]}
-                />
-              ))}
-              <View style={[styles.previewFooter, { backgroundColor: document.accent }]} />
-            </View>
+              <PaperThumbnail document={document} width={128} />
             )}
             <View style={styles.previewBadge}>
               <Text style={styles.previewBadgeText}>
@@ -948,51 +937,47 @@ function ProfileBoundDocumentDetailScreen({
             <DocumentAction
               disabled={document.canEdit === false}
               icon={Edit3}
-              label={t('detail.edit')}
+              label={t('detail.editTitle')}
               onPress={() => setEditing(true)}
             />
           </View>
         </View>
 
-        <View style={styles.titleBlock}>
-          <Text style={styles.overline}>{document.documentType.toUpperCase()}</Text>
-          <Pressable
-            accessibilityHint={t('detail.titleEditorHint')}
-            disabled={document.canEdit === false}
-            onPress={() => setEditing(true)}
-            style={styles.titleRow}>
-            <Text style={styles.documentTitle}>{title}</Text>
-            <Edit3 color={palette.faint} size={17} />
-          </Pressable>
-          <Text style={styles.documentSubtitle}>
-            {document.correspondent} · {t('detail.added', {
-              date: formatDocumentDate(document.addedAt ?? document.created).toLocaleLowerCase(),
-            })}
-          </Text>
-        </View>
-
         {previewReady && <>
+        {from === 'inbox' && document.status === 'inbox' && document.canEdit !== false && (
+          <Pressable
+            disabled={busyAction === 'file'}
+            onPress={fileDocument}
+            style={styles.fileButton}>
+            {busyAction === 'file' ? (
+              <ActivityIndicator color={palette.accentInk} />
+            ) : (
+              <Check color={palette.accentInk} size={20} />
+            )}
+            <Text style={styles.fileButtonText}>{t('detail.fileIt')}</Text>
+          </Pressable>
+        )}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>{t('detail.details')}</Text>
           <View style={styles.detailGroup}>
             <DetailRow
               icon={UserRound}
               label={t('detail.correspondent')}
-              onPress={() => setPicker('correspondent')}
+              onPress={document.canEdit === false ? undefined : () => setPicker('correspondent')}
               value={document.correspondent}
               color={palette.sky}
             />
             <DetailRow
               icon={FileText}
               label={t('detail.documentType')}
-              onPress={() => setPicker('documentType')}
+              onPress={document.canEdit === false ? undefined : () => setPicker('documentType')}
               value={document.documentType}
               color={palette.apricot}
             />
             <DetailRow
               icon={CalendarDays}
               label={t('detail.created')}
-              onPress={() => setEditingDate(true)}
+              onPress={document.canEdit === false ? undefined : () => setEditingDate(true)}
               value={created}
               color={palette.lavender}
             />
@@ -1036,11 +1021,13 @@ function ProfileBoundDocumentDetailScreen({
                 );
               })}
               {!document.tags.length && <Text style={styles.noTags}>{t('detail.noTags')}</Text>}
-              <Pressable onPress={() => setPicker('tags')} style={styles.addTag}>
-                <Text style={styles.addTagText}>
-                  {document.tags.length ? t('detail.editTags') : t('detail.addTags')}
-                </Text>
-              </Pressable>
+              {document.canEdit !== false && (
+                <Pressable onPress={() => setPicker('tags')} style={styles.addTag}>
+                  <Text style={styles.addTagText}>
+                    {document.tags.length ? t('detail.editTags') : t('detail.addTags')}
+                  </Text>
+                </Pressable>
+              )}
             </View>
           </View>
         </View>
@@ -1067,19 +1054,6 @@ function ProfileBoundDocumentDetailScreen({
           </View>
         </View>
 
-        {from === 'inbox' && document.status === 'inbox' && (
-          <Pressable
-            disabled={busyAction === 'file'}
-            onPress={fileDocument}
-            style={styles.fileButton}>
-            {busyAction === 'file' ? (
-              <ActivityIndicator color={palette.accentInk} />
-            ) : (
-              <Check color={palette.accentInk} size={20} />
-            )}
-            <Text style={styles.fileButtonText}>{t('detail.fileIt')}</Text>
-          </Pressable>
-        )}
         </>}
       </AppShell>
 
@@ -1261,6 +1235,9 @@ function DocumentAction({
   disabled?: boolean;
   loading?: boolean;
 }) {
+  const { colorScheme } = useI18n();
+  const styles = useThemedStyles(themedStyles, colorScheme);
+  const colors = resolveThemedPalette(colorScheme);
   return (
     <Pressable
       disabled={disabled || loading}
@@ -1269,7 +1246,7 @@ function DocumentAction({
         styles.action,
         disabled && styles.actionDisabled,
       ]}>
-      {loading ? <ActivityIndicator color={palette.ink} size="small" /> : <Icon color={palette.ink} size={19} />}
+      {loading ? <ActivityIndicator color={colors.ink} size="small" /> : <Icon color={colors.ink} size={19} />}
       <Text style={styles.actionLabel}>{label}</Text>
     </Pressable>
   );
@@ -1288,21 +1265,24 @@ function DetailRow({
   color: ColorValue;
   onPress?: () => void;
 }) {
+  const { colorScheme } = useI18n();
+  const styles = useThemedStyles(themedStyles, colorScheme);
+  const colors = resolveThemedPalette(colorScheme);
   return (
     <Pressable disabled={!onPress} onPress={onPress} style={styles.detailRow}>
       <View style={[styles.detailIcon, { backgroundColor: color }]}>
-        <Icon color={palette.ink} size={18} />
+        <Icon color={colors.ink} size={18} />
       </View>
       <View style={styles.detailCopy}>
         <Text style={styles.detailLabel}>{label}</Text>
         <Text style={styles.detailValue}>{value}</Text>
       </View>
-      {!!onPress && <ChevronRight color={palette.faint} size={17} />}
+      {!!onPress && <ChevronRight color={colors.faint} size={17} />}
     </Pressable>
   );
 }
 
-const styles = createThemedStyleSheet({
+const themedStyles = createThemedStyleSheet({
   root: {
     flex: 1,
     backgroundColor: palette.canvas,
@@ -1438,7 +1418,7 @@ const styles = createThemedStyleSheet({
   processingHeading: {
     maxWidth: 520,
     color: palette.ink,
-    fontFamily: fonts.serif,
+    fontFamily: fonts.sans,
     fontSize: 29,
     lineHeight: 35,
     fontWeight: '600',
@@ -1550,7 +1530,8 @@ const styles = createThemedStyleSheet({
     ...shadows.card,
   },
   previewBackground: {
-    height: 390,
+    height: 226,
+    backgroundColor: palette.viewerSurface,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 25,
@@ -1558,61 +1539,6 @@ const styles = createThemedStyleSheet({
   realPreview: {
     width: '100%',
     height: '100%',
-  },
-  previewPaper: {
-    width: 245,
-    maxWidth: '82%',
-    aspectRatio: 0.72,
-    padding: 24,
-    backgroundColor: palette.paperStrong,
-    borderRadius: 5,
-    transform: [{ rotate: '-1deg' }],
-    ...shadows.card,
-  },
-  previewPaperHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  previewLogo: {
-    width: 24,
-    height: 24,
-    borderRadius: 7,
-  },
-  previewLine: {
-    height: 5,
-    borderRadius: radii.pill,
-    backgroundColor: palette.inkSoft,
-    marginBottom: 6,
-  },
-  previewLineLight: {
-    height: 4,
-    backgroundColor: palette.line,
-  },
-  previewKind: {
-    fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 1,
-    marginTop: 35,
-    marginBottom: 20,
-  },
-  previewTotal: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 24,
-  },
-  previewAmount: {
-    width: 50,
-    height: 24,
-    borderRadius: 5,
-  },
-  previewFooter: {
-    height: 8,
-    width: '38%',
-    borderRadius: radii.pill,
-    marginTop: 'auto',
   },
   previewBadge: {
     position: 'absolute',
@@ -1649,7 +1575,7 @@ const styles = createThemedStyleSheet({
     fontWeight: '800',
   },
   quickActions: {
-    height: 70,
+    minHeight: 64,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-evenly',
@@ -1658,8 +1584,7 @@ const styles = createThemedStyleSheet({
     flex: 1,
     alignItems: 'center',
     gap: 5,
-    borderRightWidth: 1,
-    borderColor: palette.line,
+    paddingVertical: 12,
   },
   actionDisabled: {
     opacity: 0.38,
@@ -1667,11 +1592,12 @@ const styles = createThemedStyleSheet({
   actionLabel: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 9,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '600',
   },
   titleBlock: {
-    marginTop: 26,
+    marginTop: 8,
+    marginBottom: 18,
   },
   overline: {
     color: palette.limeDark,
@@ -1689,9 +1615,9 @@ const styles = createThemedStyleSheet({
   documentTitle: {
     flexShrink: 1,
     color: palette.ink,
-    fontFamily: fonts.serif,
-    fontSize: 29,
-    lineHeight: 34,
+    fontFamily: fonts.sans,
+    fontSize: 24,
+    lineHeight: 30,
     fontWeight: '600',
     letterSpacing: -0.6,
   },
@@ -1710,7 +1636,7 @@ const styles = createThemedStyleSheet({
   titleInput: {
     flex: 1,
     color: palette.ink,
-    fontFamily: fonts.serif,
+    fontFamily: fonts.sans,
     fontSize: 25,
     fontWeight: '600',
     paddingVertical: 6,
@@ -1785,14 +1711,14 @@ const styles = createThemedStyleSheet({
   detailLabel: {
     color: palette.faint,
     fontFamily: fonts.sans,
-    fontSize: 9,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '600',
   },
   detailValue: {
     color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '600',
     marginTop: 3,
   },
   tagCard: {
@@ -1889,7 +1815,7 @@ const styles = createThemedStyleSheet({
     gap: 8,
     borderRadius: radii.md,
     backgroundColor: palette.lime,
-    marginTop: 26,
+    marginTop: 14,
   },
   fileButtonText: {
     color: palette.accentInk,
@@ -1928,7 +1854,7 @@ const styles = createThemedStyleSheet({
   },
   notFoundTitle: {
     color: palette.ink,
-    fontFamily: fonts.serif,
+    fontFamily: fonts.sans,
     fontSize: 25,
     marginTop: 13,
   },

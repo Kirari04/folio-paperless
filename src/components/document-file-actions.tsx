@@ -696,7 +696,7 @@ const styles = createThemedStyleSheet({
   root: { flex: 1, backgroundColor: palette.canvas },
   header: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 20, paddingTop: 14, paddingBottom: 12, borderBottomWidth: 1, borderColor: palette.line },
   headerCopy: { flex: 1, minWidth: 0 },
-  title: { color: palette.ink, fontFamily: fonts.serif, fontSize: 24, fontWeight: '600' },
+  title: { color: palette.ink, fontFamily: fonts.sans, fontSize: 24, fontWeight: '600' },
   subtitle: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, lineHeight: 16, marginTop: 3 },
   close: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.paper },
   content: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: 20, paddingBottom: 44 },

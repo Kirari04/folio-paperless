@@ -2,7 +2,7 @@ import {
   Archive,
   Home,
   Inbox,
-  Plus,
+  ScanLine,
   Settings,
   type LucideIcon,
 } from 'lucide-react-native';
@@ -11,7 +11,7 @@ import { useEffect, useState } from 'react';
 import { Animated, Easing, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { createThemedStyleSheet, bottomNavHeight, fonts, maxContentWidth, palette, radii, shadows } from '@/constants/theme';
+import { createThemedStyleSheet, fonts, maxContentWidth, palette, radii, useThemedStyles } from '@/constants/theme';
 import { MotionPressable as Pressable, useReducedMotion } from '@/components/motion';
 import { PlatformIcon } from '@/components/platform-icon';
 import { useI18n } from '@/context/ui-preferences-context';
@@ -45,7 +45,8 @@ export function BottomNav({
   const pathname = activePathname || currentPathname;
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { t } = useI18n();
+  const { t, colorScheme } = useI18n();
+  const styles = useThemedStyles(themedStyles, colorScheme);
   const items: NavItem[] = [
     {
       label: t('nav.home'),
@@ -84,7 +85,7 @@ export function BottomNav({
       pointerEvents={visible ? 'box-none' : 'none'}
       style={[
         styles.positioner,
-        { paddingBottom: Math.max(insets.bottom, 10) },
+        { paddingBottom: Math.max(insets.bottom, 4) },
       ]}>
       <View style={styles.nav}>
         {items.slice(0, 2).map((item) => (
@@ -108,8 +109,8 @@ export function BottomNav({
           style={styles.scanButton}>
           <PlatformIcon
             color={palette.accentInk}
-            fallback={<Plus color={palette.accentInk} size={26} strokeWidth={2.5} />}
-            iosName="plus"
+            fallback={<ScanLine color={palette.accentInk} size={25} strokeWidth={2.2} />}
+            iosName="doc.viewfinder"
             size={24}
             weight="bold"
           />
@@ -141,6 +142,8 @@ function NavButton({
   active,
   onPress,
 }: NavItem & { active: boolean; onPress: () => void }) {
+  const { colorScheme } = useI18n();
+  const styles = useThemedStyles(themedStyles, colorScheme);
   const reducedMotion = useReducedMotion();
   const [selection] = useState(() => new Animated.Value(active ? 1 : 0));
 
@@ -190,25 +193,25 @@ function NavButton({
           ]}
         />
         <PlatformIcon
-          color={active ? palette.onDark : palette.cameraTextMuted}
+          color={active ? palette.limeDark : palette.muted}
           fallback={(
             <Icon
-              color={active ? palette.onDark : palette.cameraTextMuted}
-              size={20}
+              color={active ? palette.limeDark : palette.muted}
+              size={22}
               strokeWidth={active ? 2.4 : 2}
             />
           )}
           iosName={active ? selectedSymbol : symbol}
-          size={19}
+          size={21}
           weight={active ? 'semibold' : 'regular'}
         />
       </View>
-      <Text style={[styles.navLabel, active && styles.navLabelActive]}>{label}</Text>
+      <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.85} style={[styles.navLabel, active && styles.navLabelActive]}>{label}</Text>
     </Pressable>
   );
 }
 
-const styles = createThemedStyleSheet({
+const themedStyles = createThemedStyleSheet({
   positioner: {
     position: 'absolute',
     zIndex: 20,
@@ -216,67 +219,24 @@ const styles = createThemedStyleSheet({
     right: 0,
     bottom: 0,
     alignItems: 'center',
-    paddingHorizontal: 14,
+    backgroundColor: palette.paper,
+    borderTopWidth: 1,
+    borderTopColor: palette.line,
   },
   nav: {
-    width: '100%',
-    maxWidth: maxContentWidth - 24,
-    minHeight: bottomNavHeight - 12,
-    borderRadius: radii.xl,
-    backgroundColor: palette.inverseSurface,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    paddingHorizontal: 8,
-    paddingVertical: 8,
-    ...shadows.lift,
+    width: '100%', maxWidth: maxContentWidth, minHeight: 66, paddingVertical: 5,
+    flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4,
   },
-  navItem: {
-    flex: 1,
-    minWidth: 56,
-    alignItems: 'center',
-    gap: 3,
-    paddingVertical: 3,
-  },
-  iconWrap: {
-    width: 34,
-    height: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radii.pill,
-  },
+  navItem: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, minHeight: 54 },
+  iconWrap: { width: 46, height: 30, alignItems: 'center', justifyContent: 'center' },
   activePill: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: palette.cameraControl,
-    borderRadius: radii.pill,
+    position: 'absolute', top: 0, right: 0, bottom: 0, left: 0,
+    backgroundColor: palette.limeSurface, borderRadius: radii.pill,
   },
-  navLabel: {
-    color: palette.cameraTextMuted,
-    fontSize: 10,
-    fontFamily: fonts.sans,
-    fontWeight: '600',
-  },
-  navLabelActive: {
-    color: palette.onDark,
-  },
+  navLabel: { color: palette.muted, fontSize: 11, textAlign: 'center', fontFamily: fonts.sans, fontWeight: '500' },
+  navLabelActive: { color: palette.limeDark, fontWeight: '700' },
   scanButton: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: palette.lime,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginHorizontal: 4,
-    borderWidth: 4,
-    borderColor: palette.inverseSurface,
-    transform: [{ translateY: -10 }],
-  },
-  pressed: {
-    opacity: 0.72,
-    transform: [{ scale: 0.97 }],
+    width: 48, height: 48, borderRadius: radii.lg, backgroundColor: palette.lime,
+    alignItems: 'center', justifyContent: 'center', marginHorizontal: 6,
   },
 });

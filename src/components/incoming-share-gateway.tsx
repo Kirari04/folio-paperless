@@ -318,7 +318,7 @@ const styles = createThemedStyleSheet({
     backgroundColor: palette.lime,
   },
   sheetHeading: { flex: 1, minWidth: 0 },
-  sheetTitle: { color: palette.ink, fontFamily: fonts.serif, fontSize: 22, fontWeight: '700' },
+  sheetTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 22, fontWeight: '700' },
   sheetCopy: { marginTop: 4, color: palette.muted, fontFamily: fonts.sans, fontSize: 12, lineHeight: 18 },
   closeButton: {
     width: 40,

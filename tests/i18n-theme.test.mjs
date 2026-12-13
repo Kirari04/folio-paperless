@@ -372,8 +372,9 @@ test('semantic accent surfaces retain WCAG AA text contrast in both themes', () 
   }
 });
 
-test('bright lime actions retain a stable dark foreground in both themes', async () => {
-  const homeSource = await readFile(new URL('../src/app/index.tsx', import.meta.url), 'utf8');
+test('scan and filing actions retain a stable dark foreground in both themes', async () => {
+  const nav = await readFile(new URL('../src/components/bottom-nav.tsx', import.meta.url), 'utf8');
+  const inbox = await readFile(new URL('../src/app/inbox.tsx', import.meta.url), 'utf8');
   const accentInk = '#111713';
 
   for (const mode of ['light', 'dark']) {
@@ -383,16 +384,14 @@ test('bright lime actions retain a stable dark foreground in both themes', async
     );
   }
 
-  assert.match(homeSource, /inboxPillText:\s*\{\s*color: palette\.accentInk/);
-  assert.match(homeSource, /onAccentTitle:\s*\{\s*color: palette\.accentInk/);
-  assert.match(homeSource, /onAccentSubtitle:\s*\{\s*color: palette\.accentInk/);
-  assert.match(homeSource, /<Sparkles color=\{palette\.accentInk\}/);
+  assert.match(nav, /<ScanLine color=\{palette\.accentInk\}/);
+  assert.match(inbox, /fileText:\s*\{\s*color: palette\.accentInk/);
 });
 
 test('library header adapts before compact Android content can overflow', async () => {
   const documentsSource = await readFile(new URL('../src/app/documents.tsx', import.meta.url), 'utf8');
 
-  assert.match(documentsSource, /const compactHeader = width < 600;/);
+  assert.match(documentsSource, /const compactHeader = width \/ Math\.max\(1, fontScale\) < 350;/);
   assert.match(documentsSource, /style=\{\[styles\.header, compactHeader && styles\.headerCompact\]\}/);
   assert.match(documentsSource, /headerCompact:\s*\{[\s\S]*?flexDirection: 'column'/);
   assert.match(documentsSource, /headerToolsCompact:\s*\{[\s\S]*?justifyContent: 'flex-end'/);
@@ -449,8 +448,8 @@ test('Android semantic colors have exact light and night resources', async () =>
     integrations.ANDROID_THEME_COLORS.light,
     integrations.ANDROID_THEME_COLORS,
   );
-  assert.match(explicitXml, /<color name="folio_light_ink">#17231B<\/color>/);
-  assert.match(explicitXml, /<color name="folio_dark_ink">#F4F1E9<\/color>/);
+  assert.match(explicitXml, /<color name="folio_light_ink">#162422<\/color>/);
+  assert.match(explicitXml, /<color name="folio_dark_ink">#F2F7F5<\/color>/);
 });
 
 test('known Folio authentication errors localize while unknown server text stays unchanged', () => {

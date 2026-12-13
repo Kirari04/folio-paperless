@@ -366,7 +366,6 @@ type AppContextValue = {
   preferencesReady: boolean;
   clearOperationError: () => void;
   approveDocument: (id: string) => Promise<void>;
-  deferDocument: (id: string) => void;
   connect: (credentials: PaperlessCredentials) => Promise<void>;
   testConnectionProfile: (
     draft: ConnectionProfileDraft,
@@ -2737,14 +2736,6 @@ export function AppProvider({ children }: PropsWithChildren) {
     [catalog.tags, documents, updateDocument],
   );
 
-  const deferDocument = useCallback((id: string) => {
-    setDocuments((current) => {
-      const deferred = current.find((document) => document.id === id);
-      if (!deferred) return current;
-      return [...current.filter((document) => document.id !== id), deferred];
-    });
-  }, []);
-
   const loadDocumentDetails = useCallback(
     async (id: string) => {
       const cached = documentDetailsRef.current[id];
@@ -4116,7 +4107,6 @@ export function AppProvider({ children }: PropsWithChildren) {
       preferencesReady,
       clearOperationError: () => setOperationError(null),
       approveDocument,
-      deferDocument,
       connect,
       testConnectionProfile,
       discardConnectionProfileTest,
@@ -4183,7 +4173,6 @@ export function AppProvider({ children }: PropsWithChildren) {
       creationCapabilities,
       credentials,
       createCatalogOption,
-      deferDocument,
       deleteDocument,
       disconnect,
       documents,

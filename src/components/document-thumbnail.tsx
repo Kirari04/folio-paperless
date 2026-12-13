@@ -30,7 +30,7 @@ export function DocumentThumbnail({
     () => ({
       width,
       height: width * PAPER_THUMBNAIL_ASPECT_RATIO,
-      borderRadius: width * 0.2,
+      borderRadius: width * 0.1,
       overflow: 'hidden' as const,
       backgroundColor: document.color,
     }),

@@ -87,7 +87,7 @@ const styles = createThemedStyleSheet({
   root: { flex: 1, backgroundColor: palette.canvas },
   header: { minHeight: 74, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 18, borderBottomWidth: 1, borderColor: palette.line },
   flexCopy: { flex: 1, minWidth: 0 },
-  title: { color: palette.ink, fontFamily: fonts.serif, fontSize: 23, fontWeight: '600' },
+  title: { color: palette.ink, fontFamily: fonts.sans, fontSize: 23, fontWeight: '600' },
   subtitle: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, marginTop: 3 },
   close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: palette.paper },
   content: { width: '100%', maxWidth: 860, alignSelf: 'center', padding: 20, paddingBottom: 60 },

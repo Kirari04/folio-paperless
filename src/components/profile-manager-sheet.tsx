@@ -239,20 +239,6 @@ export function ProfileManagerSheet({ connectRequest, visible, onDismiss }: {
     request,
     activity: { screen, busy: busy !== null },
   }));
-  const onVisibilityLost = useEffectEvent(() => releaseSheetState());
-
-  useEffect(() => {
-    if (!visible || !connectRequest) return;
-    onLinkArrival(connectRequest);
-  }, [connectRequest, visible]);
-
-  // The owner normally hides the sheet through onDismiss, which already
-  // released its state. Any other hide path must not strand a prepared test.
-  useEffect(() => {
-    if (wasVisible.current && !visible) onVisibilityLost();
-    wasVisible.current = visible;
-  }, [visible]);
-
   useEffect(() => {
     const controller = testController;
     const prepared = latestTestResult;
@@ -303,6 +289,24 @@ export function ProfileManagerSheet({ connectRequest, visible, onDismiss }: {
     setScreen('form');
     animateLayout();
   }
+
+  const openFirstConnection = useEffectEvent(() => {
+    if (!profiles.length && screen === 'list' && !busy) startAdd();
+  });
+  const onVisibilityLost = useEffectEvent(() => releaseSheetState());
+
+  useEffect(() => {
+    if (!visible || !connectRequest) return;
+    onLinkArrival(connectRequest);
+  }, [connectRequest, visible]);
+
+  // The owner normally hides the sheet through onDismiss, which already
+  // released its state. Any other hide path must not strand a prepared test.
+  useEffect(() => {
+    if (!wasVisible.current && visible && !connectRequest) openFirstConnection();
+    if (wasVisible.current && !visible) onVisibilityLost();
+    wasVisible.current = visible;
+  }, [visible, connectRequest]);
 
   function startEdit(profile: ConnectionProfile) {
     setPrefilled(false);
@@ -916,7 +920,13 @@ export function ProfileManagerSheet({ connectRequest, visible, onDismiss }: {
             </View>
           )}
           <View style={styles.formActions}>
-            <Pressable disabled={isBusy} onPress={backToList} style={styles.cancelButton}>
+            <Pressable disabled={isBusy} onPress={() => {
+              if (profiles.length) backToList();
+              else {
+                releaseSheetState();
+                onDismiss();
+              }
+            }} style={styles.cancelButton}>
               <Text style={styles.cancelButtonText}>{t('common.cancel')}</Text>
             </Pressable>
             {authKind !== 'mutual-tls' && (

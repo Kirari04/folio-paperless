@@ -36,8 +36,9 @@ import { DemoModeBanner } from '@/components/demo-mode-banner';
 import { LibraryFilterSheet } from '@/components/library-filter-sheet';
 import { LibrarySortSheet } from '@/components/library-sort-sheet';
 import { MotionPressable as Pressable, hapticFeedback } from '@/components/motion';
+import { DocumentRowContent } from '@/components/document-card';
 import { DocumentThumbnail } from '@/components/document-thumbnail';
-import { createThemedStyleSheet, bottomNavHeight, fonts, maxContentWidth, palette, radii } from '@/constants/theme';
+import { createThemedStyleSheet, bottomNavHeight, fonts, maxContentWidth, palette, radii, useThemedStyles } from '@/constants/theme';
 import { useApp } from '@/context/app-context';
 import { useI18n, type TranslationKey } from '@/i18n';
 import { presentRuntimeError } from '@/i18n/error-presentation';
@@ -99,29 +100,28 @@ import type {
 } from '@/types/paperless-advanced';
 
 export default function DocumentsRoute() {
-  const route = useNavigationRoute();
   const { activeProfile, credentials } = useApp();
-  const active = route.pathname === '/documents';
-  return (
-    <DocumentsScreen
-      key={activeProfile?.id ?? credentials?.profileId ?? 'no-profile'}
-      routeKey={active ? route.key : undefined}
-      routeQuery={active ? route.params.q : undefined}
-    />
-  );
+  return <LibrarySession key={activeProfile?.id ?? credentials?.profileId ?? 'no-profile'} />;
 }
 
-const DocumentsScreen = memo(function DocumentsScreen({
-  routeKey,
-  routeQuery,
-}: {
-  routeKey?: number;
-  routeQuery?: string;
-}) {
+function LibrarySession() {
+  const route = useNavigationRoute();
+  const [entry, setEntry] = useState({ key: 0, query: '' });
+  // An explicit search (including See all) starts with no saved view, filters
+  // or old scroll position. Returning via the tab keeps the current library.
+  if (route.pathname === '/documents' && route.params.q !== undefined && route.key !== entry.key) {
+    setEntry({ key: route.key, query: route.params.q });
+  }
+  return <DocumentsScreen key={entry.key} initialQuery={entry.query} />;
+}
+
+const DocumentsScreen = memo(function DocumentsScreen({ initialQuery }: { initialQuery: string }) {
   const router = useRouter();
-  const { formatNumber, t } = useI18n();
-  const { width } = useWindowDimensions();
-  const compactHeader = width < 600;
+  const { formatNumber, t, colorScheme } = useI18n();
+  const styles = useThemedStyles(libraryStyles, colorScheme);
+  const { width, fontScale } = useWindowDimensions();
+  const compactHeader = width / Math.max(1, fontScale) < 350;
+  const [showTools, setShowTools] = useState(false);
   const {
     connected,
     profileConfigured,
@@ -138,16 +138,7 @@ const DocumentsScreen = memo(function DocumentsScreen({
     trackPaperlessBulkOperation,
     reconcilePaperlessBulkOperation,
   } = useApp();
-  const [queryState, setQueryState] = useState({
-    acceptedRouteKey: routeKey,
-    value: routeQuery || '',
-  });
-  const query = routeKey !== undefined && routeKey !== queryState.acceptedRouteKey
-    ? routeQuery || ''
-    : queryState.value;
-  const setQuery = useCallback((value: string) => {
-    setQueryState({ acceptedRouteKey: routeKey, value });
-  }, [routeKey]);
+  const [query, setQuery] = useState(initialQuery);
   const [filters, setFilters] = useState(() => cloneLibraryFilters(emptyLibraryFilters));
   const [viewMode, setViewMode] = useState<'list' | 'grid' | null>(null);
   const [sortOrder, setSortOrder] = useState<LibrarySortOrder>('added-desc');
@@ -889,7 +880,6 @@ const DocumentsScreen = memo(function DocumentsScreen({
 
   const listHeader = (
     <View style={styles.listHeader}>
-      {!profileConfigured && <DemoModeBanner />}
       <View style={[styles.header, compactHeader && styles.headerCompact]}>
         {selectionActive ? (
           <>
@@ -906,41 +896,39 @@ const DocumentsScreen = memo(function DocumentsScreen({
           </>
         ) : (
           <>
-            <Text style={styles.title}>{t('library.title')}</Text>
+            <Text accessibilityRole="header" style={styles.title}>{t('library.title')}</Text>
             <View style={[styles.headerTools, compactHeader && styles.headerToolsCompact]}>
-              <Pressable accessibilityLabel={t('library.selectDocuments')} disabled={!filteredDocuments.length} onPress={() => setSelectionActive(true)} style={styles.selectTextButton}>
-                <CheckSquare2 color={palette.ink} size={16} />
-                <Text style={styles.selectText}>{t('library.select')}</Text>
+              <Pressable
+                accessibilityLabel={t('library.selectDocuments')}
+                disabled={!filteredDocuments.length}
+                onPress={() => setSelectionActive(true)}
+                style={[styles.headerIconButton, !filteredDocuments.length && styles.disabledButton]}>
+                <CheckSquare2 color={palette.ink} size={21} />
               </Pressable>
-              <View accessibilityRole="radiogroup" style={styles.viewToggle}>
+              <Pressable
+                accessibilityLabel={t(useGrid ? 'library.listView' : 'library.gridView')}
+                onPress={() => {
+                  setViewMode(useGrid ? 'list' : 'grid');
+                  if (activeSavedView) setPresetRefined(true);
+                }}
+                style={styles.headerIconButton}>
+                {useGrid ? <List color={palette.ink} size={22} /> : <LayoutGrid color={palette.ink} size={20} />}
+              </Pressable>
+              {connected && (
                 <Pressable
-                  accessibilityLabel={t('library.listView')}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: !useGrid }}
-                  onPress={() => {
-                    setViewMode('list');
-                    if (activeSavedView) setPresetRefined(true);
-                  }}
-                  style={[styles.toggleButton, !useGrid && styles.toggleButtonActive]}>
-                  <List color={!useGrid ? palette.paper : palette.muted} size={18} />
+                  accessibilityLabel={t('library.actions')}
+                  accessibilityState={{ expanded: showTools }}
+                  onPress={() => setShowTools((value) => !value)}
+                  style={styles.headerIconButton}>
+                  <MoreHorizontal color={palette.ink} size={23} />
                 </Pressable>
-                <Pressable
-                  accessibilityLabel={t('library.gridView')}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: useGrid }}
-                  onPress={() => {
-                    setViewMode('grid');
-                    if (activeSavedView) setPresetRefined(true);
-                  }}
-                  style={[styles.toggleButton, useGrid && styles.toggleButtonActive]}>
-                  <LayoutGrid color={useGrid ? palette.paper : palette.muted} size={17} />
-                </Pressable>
-              </View>
+              )}
             </View>
           </>
         )}
       </View>
 
+      {!profileConfigured && <DemoModeBanner />}
       <View style={styles.search}>
         <Search color={palette.muted} size={19} />
         <TextInput
@@ -983,8 +971,8 @@ const DocumentsScreen = memo(function DocumentsScreen({
         </View>
       </View>
 
-      {connected && !selectionActive && (
-        <ScrollView horizontal contentContainerStyle={styles.managementActions} showsHorizontalScrollIndicator={false}>
+      {connected && !selectionActive && showTools && (
+        <View style={styles.managementActions}>
           {(narrowed || sortOrder !== 'added-desc') && (
             <Pressable accessibilityState={{ disabled: advanced.phase !== 'ready' }} disabled={advanced.phase !== 'ready'} onPress={() => {
               const currentName = catalog.savedViews.find((view) => view.id === activeSavedView)?.name;
@@ -1008,54 +996,33 @@ const DocumentsScreen = memo(function DocumentsScreen({
             <FolderTree color={palette.ink} size={15} />
             <Text style={styles.managementButtonText}>{t('metadata.title')}</Text>
           </Pressable>
-        </ScrollView>
-      )}
-
-      {!!catalog.savedViews.length && (
-        <View style={styles.savedViewsBlock}>
-          <View style={styles.savedViewsLabelRow}>
-            <Bookmark color={palette.ink} size={15} />
-            <Text style={styles.savedViewsLabel}>{t('library.savedPresets')}</Text>
-          </View>
-          <ScrollView
-            horizontal
-            contentContainerStyle={styles.savedViews}
-            keyboardShouldPersistTaps="handled"
-            showsHorizontalScrollIndicator={false}>
-            {catalog.savedViews.map((view) => {
-              const active = activeSavedView === view.id;
-              return (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  key={view.id}
-                  onPress={() => selectSavedView(view.id)}
-                  onLongPress={() => router.push({ pathname: '/saved-views', params: { id: view.remoteId } })}
-                  accessibilityHint={t('library.manageViewHint')}
-                  style={[styles.savedView, active && styles.savedViewActive]}>
-                  <Text numberOfLines={1} style={[styles.savedViewText, active && styles.savedViewTextActive]}>
-                    {view.name}{active && presetRefined ? ` · ${t('library.refined')}` : ''}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
         </View>
       )}
 
       <View style={styles.quickBlock}>
-        <Text style={styles.quickLabel}>{t('library.quickFilters')}</Text>
         <ScrollView
           horizontal
           contentContainerStyle={styles.quickFilters}
           keyboardShouldPersistTaps="handled"
           showsHorizontalScrollIndicator={false}>
-          <QuickFilter
-            active={false}
-            icon
-            label={t('library.allFilters')}
-            onPress={openFilters}
-          />
+          {catalog.savedViews.map((view) => {
+            const active = activeSavedView === view.id;
+            return (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                key={view.id}
+                onPress={() => selectSavedView(view.id)}
+                onLongPress={() => router.push({ pathname: '/saved-views', params: { id: view.remoteId } })}
+                accessibilityHint={t('library.manageViewHint')}
+                style={[styles.quickFilter, active && styles.quickFilterActive]}>
+                <Bookmark size={14} color={active ? palette.paper : palette.limeDark} />
+                <Text numberOfLines={1} style={[styles.quickFilterText, active && styles.quickFilterTextActive]}>
+                  {view.name}{active && presetRefined ? ` · ${t('library.refined')}` : ''}
+                </Text>
+              </Pressable>
+            );
+          })}
           <QuickFilter
             active={filters.status === 'inbox'}
             label={t('library.inbox')}
@@ -1215,7 +1182,7 @@ const DocumentsScreen = memo(function DocumentsScreen({
                 contentInsetAdjustmentBehavior="automatic"
                 data={filteredDocuments}
                 drawDistance={360}
-                ItemSeparatorComponent={ResultSeparator}
+                ItemSeparatorComponent={grid ? ResultSeparator : undefined}
                 keyboardDismissMode="on-drag"
                 keyboardShouldPersistTaps="handled"
                 keyExtractor={documentKey}
@@ -1575,22 +1542,21 @@ function clearFilterCriterion(filters: LibraryFilters, key: FilterCriterionKey):
 
 function QuickFilter({
   active,
-  icon,
   label,
   onPress,
 }: {
   active: boolean;
-  icon?: boolean;
   label: string;
   onPress: () => void;
 }) {
+  const { colorScheme } = useI18n();
+  const styles = useThemedStyles(libraryStyles, colorScheme);
   return (
     <Pressable
       accessibilityRole="checkbox"
       accessibilityState={{ checked: active }}
       onPress={onPress}
       style={[styles.quickFilter, active && styles.quickFilterActive]}>
-      {icon && <Filter color={active ? palette.paper : palette.ink} size={14} />}
       <Text style={[styles.quickFilterText, active && styles.quickFilterTextActive]}>{label}</Text>
     </Pressable>
   );
@@ -1609,7 +1575,7 @@ function documentKey(document: DocumentItem) {
 }
 
 function ResultSeparator() {
-  return <View style={styles.resultSeparator} />;
+  return <View style={libraryStyles.resultSeparator} />;
 }
 
 const LibraryDocument = memo(function LibraryDocument({
@@ -1631,7 +1597,8 @@ const LibraryDocument = memo(function LibraryDocument({
   selected: boolean;
   selectionActive: boolean;
 }) {
-  const { formatDocumentDate, formatNumber, t } = useI18n();
+  const { formatDocumentDate, t, colorScheme } = useI18n();
+  const styles = useThemedStyles(libraryStyles, colorScheme);
   return (
     <Pressable
       accessibilityHint={selectionActive ? t('library.toggleSelectionHint') : t('library.openSelectHint', { details: t('library.openDetails') })}
@@ -1645,46 +1612,23 @@ const LibraryDocument = memo(function LibraryDocument({
       style={[
         grid ? styles.gridCard : styles.listCard,
         grid && (column === 'left' ? styles.gridCardLeft : styles.gridCardRight),
-        selected && styles.documentSelected,
+        selected && (grid ? styles.documentSelected : styles.listSelected),
       ]}>
       {selectionActive && (
-        <View style={[styles.selectionCheck, selected && styles.selectionCheckActive]}>
+        <View style={[styles.selectionCheck, grid && styles.gridCheck, selected && styles.selectionCheckActive]}>
           {selected && <Check color={palette.accentInk} size={14} strokeWidth={3} />}
         </View>
       )}
-      <DocumentThumbnail document={document} width={grid ? 112 : 68} />
-      <View style={grid ? styles.gridBody : styles.listBody}>
-        <Text numberOfLines={2} style={grid ? styles.gridTitle : styles.documentTitle}>
-          {document.title}
-        </Text>
-        <Text numberOfLines={1} style={styles.documentMeta}>
-          {grid ? document.correspondent : `${document.correspondent} · ${document.documentType}`}
-        </Text>
-        {grid ? (
-          <Text style={styles.date}>{formatDocumentDate(document.addedAt ?? document.created)}</Text>
-        ) : (
-          <View style={styles.tags}>
-            {!!document.duplicateDocumentIds?.length && (
-              <View accessibilityLabel={t('document.duplicateCount', { count: formatNumber(document.duplicateDocumentIds.length) })} style={styles.duplicateTag}>
-                <Text numberOfLines={1} style={styles.duplicateTagText}>{t('document.duplicatesBadge', { count: formatNumber(document.duplicateDocumentIds.length) })}</Text>
-              </View>
-            )}
-            {document.tags.slice(0, 2).map((tag) => (
-              <View key={tag} style={styles.tag}>
-                <Text numberOfLines={1} style={styles.tagText}>{tag}</Text>
-              </View>
-            ))}
+      {grid ? (
+        <>
+          <DocumentThumbnail document={document} width={96} />
+          <View style={styles.gridBody}>
+            <Text numberOfLines={2} style={styles.gridTitle}>{document.title}</Text>
+            <Text numberOfLines={1} style={styles.documentMeta}>{document.correspondent}</Text>
+            <Text style={styles.date}>{formatDocumentDate(document.addedAt ?? document.created)}</Text>
           </View>
-        )}
-      </View>
-      {!grid && (
-        <View style={styles.listAside}>
-          <Text style={styles.date}>{formatDocumentDate(document.addedAt ?? document.created)}</Text>
-          <Text style={styles.pages}>
-            {t('library.pagesShort', { count: formatNumber(document.pageCount) })}
-          </Text>
-        </View>
-      )}
+        </>
+      ) : <DocumentRowContent document={document} detailed />}
     </Pressable>
   );
 });
@@ -1695,7 +1639,7 @@ const SEARCH_REFUSAL_COPY: Record<LibrarySearchRefusal, TranslationKey> = {
   version: 'library.searchRefusedVersion',
 };
 
-const styles = createThemedStyleSheet({
+const libraryStyles = createThemedStyleSheet({
   librarySurfaces: {
     flex: 1,
     width: '100%',
@@ -1722,62 +1666,21 @@ const styles = createThemedStyleSheet({
   listHeader: {
     width: '100%',
   },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-end',
-    marginTop: 8,
-    marginBottom: 22,
-  },
-  headerCompact: {
-    flexDirection: 'column',
-    alignItems: 'stretch',
-    gap: 12,
-    marginBottom: 18,
-  },
-  title: {
-    flexShrink: 1,
-    color: palette.ink,
-    fontFamily: fonts.serif,
-    fontSize: 40,
-    fontWeight: '600',
-    letterSpacing: -1.3,
-  },
-  headerTools: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, marginBottom: 6 },
+  headerCompact: { flexDirection: 'column', alignItems: 'stretch', gap: 4 },
+  title: { flexShrink: 1, color: palette.ink, fontFamily: fonts.sans, fontSize: 30, fontWeight: '700', letterSpacing: -0.7 },
+  headerTools: { flexDirection: 'row', alignItems: 'center', marginRight: -8 },
   headerToolsCompact: { alignSelf: 'stretch', justifyContent: 'flex-end' },
-  headerIconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: palette.paper },
+  headerIconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   selectTextButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 11, borderRadius: radii.sm, backgroundColor: palette.paper },
   selectText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 11, fontWeight: '900' },
   selectionCopy: { flex: 1, minWidth: 0 },
   selectionCopyCompact: { flex: 0 },
-  selectionTitle: { color: palette.ink, fontFamily: fonts.serif, fontSize: 28, fontWeight: '700' },
+  selectionTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 28, fontWeight: '700' },
   selectionMeta: { color: palette.muted, fontFamily: fonts.sans, fontSize: 10, fontWeight: '800', marginTop: 2 },
-  viewToggle: {
-    flexDirection: 'row',
-    padding: 4,
-    borderRadius: radii.md,
-    backgroundColor: palette.paperStrong,
-  },
-  toggleButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 12,
-  },
-  toggleButtonActive: {
-    backgroundColor: palette.ink,
-  },
   search: {
-    minHeight: 60,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
-    paddingHorizontal: 15,
-    borderRadius: radii.md,
-    backgroundColor: palette.paper,
-    borderWidth: 1,
-    borderColor: palette.line,
+    minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 9, paddingLeft: 15, paddingRight: 3,
+    borderRadius: radii.md, backgroundColor: palette.paper, borderWidth: 1, borderColor: palette.line,
   },
   searchInput: {
     flex: 1,
@@ -1791,9 +1694,9 @@ const styles = createThemedStyleSheet({
     alignItems: 'center',
     gap: 4,
   },
-  managementActions: { flexDirection: 'row', gap: 7, paddingRight: 9, marginTop: 10 },
+  managementActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 10 },
   managementButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 11, borderRadius: radii.sm, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.paper },
-  managementButtonText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 10, fontWeight: '900' },
+  managementButtonText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
   managementButtonStrong: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 11, borderRadius: radii.sm, backgroundColor: palette.lime },
   managementButtonStrongText: { color: palette.accentInk, fontFamily: fonts.sans, fontSize: 10, fontWeight: '900' },
   iconButton: {
@@ -1808,8 +1711,7 @@ const styles = createThemedStyleSheet({
     height: 46,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 16,
-    backgroundColor: palette.canvas,
+    borderRadius: radii.sm,
   },
   filterButtonActive: {
     backgroundColor: palette.lime,
@@ -1834,60 +1736,7 @@ const styles = createThemedStyleSheet({
     fontSize: 9,
     fontWeight: '900',
   },
-  savedViewsBlock: {
-    marginTop: 17,
-  },
-  savedViewsLabelRow: {
-    minHeight: 24,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  savedViewsLabel: {
-    color: palette.ink,
-    fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 0.65,
-  },
-  savedViews: {
-    flexDirection: 'row',
-    gap: 7,
-    paddingRight: 8,
-    marginTop: 7,
-  },
-  savedView: {
-    minHeight: 48,
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-    borderRadius: radii.sm,
-    backgroundColor: palette.paper,
-    borderWidth: 1,
-    borderColor: palette.line,
-  },
-  savedViewActive: {
-    backgroundColor: palette.ink,
-    borderColor: palette.ink,
-  },
-  savedViewText: {
-    color: palette.inkSoft,
-    fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  savedViewTextActive: {
-    color: palette.paper,
-  },
-  quickBlock: {
-    marginTop: 16,
-  },
-  quickLabel: {
-    color: palette.muted,
-    fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 0.65,
-  },
+  quickBlock: { marginTop: 4 },
   quickFilters: {
     flexDirection: 'row',
     gap: 7,
@@ -1895,12 +1744,13 @@ const styles = createThemedStyleSheet({
     marginTop: 8,
   },
   quickFilter: {
-    minHeight: 48,
+    minHeight: 42,
+    maxWidth: 240,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    paddingHorizontal: 13,
-    borderRadius: radii.pill,
+    paddingHorizontal: 12,
+    borderRadius: radii.md,
     backgroundColor: palette.paper,
     borderWidth: 1,
     borderColor: palette.line,
@@ -1910,7 +1760,8 @@ const styles = createThemedStyleSheet({
     borderColor: palette.ink,
   },
   quickFilterText: {
-    color: palette.muted,
+    flexShrink: 1,
+    color: palette.inkSoft,
     fontFamily: fonts.sans,
     fontSize: 12,
     fontWeight: '700',
@@ -2020,37 +1871,12 @@ const styles = createThemedStyleSheet({
     fontWeight: '900',
   },
   resultHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 22,
-    marginBottom: 12,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8,
+    borderBottomWidth: 1, borderColor: palette.line, marginBottom: 4,
   },
-  resultCount: {
-    flex: 1,
-    minWidth: 0,
-    color: palette.ink,
-    fontFamily: fonts.sans,
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  resultSort: {
-    maxWidth: 142,
-    color: palette.muted,
-    fontFamily: fonts.sans,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  resultSortButton: {
-    minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    marginLeft: 10,
-    borderRadius: radii.sm,
-    backgroundColor: palette.paperStrong,
-  },
+  resultCount: { flex: 1, color: palette.ink, fontSize: 15, fontWeight: '600' },
+  resultSort: { flexShrink: 1, color: palette.muted, fontSize: 13, fontWeight: '500' },
+  resultSortButton: { minHeight: 44, maxWidth: '56%', flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: 10 },
   resultSeparator: {
     height: 10,
   },
@@ -2064,79 +1890,25 @@ const styles = createThemedStyleSheet({
   bulkButtonText: { color: palette.accentInk, fontFamily: fonts.sans, fontSize: 11, fontWeight: '900' },
   disabledButton: { opacity: 0.42 },
   listCard: {
-    position: 'relative',
-    height: 108,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 13,
-    padding: 11,
-    borderRadius: radii.lg,
-    backgroundColor: palette.paper,
-    borderWidth: 1,
-    borderColor: palette.line,
+    flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14,
+    borderBottomWidth: 1, borderBottomColor: palette.line,
   },
-  listBody: {
-    flex: 1,
-    gap: 4,
-  },
-  documentTitle: {
-    color: palette.ink,
-    fontFamily: fonts.sans,
-    fontSize: 15,
-    lineHeight: 19,
-    fontWeight: '800',
-  },
-  documentMeta: {
-    color: palette.muted,
-    fontFamily: fonts.sans,
-    fontSize: 11,
-    lineHeight: 15,
-  },
-  tags: {
-    flexDirection: 'row',
-    gap: 5,
-    marginTop: 2,
-  },
-  tag: {
-    maxWidth: 88,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: radii.pill,
-    backgroundColor: palette.canvas,
-  },
-  tagText: {
-    color: palette.inkSoft,
-    fontFamily: fonts.sans,
-    fontSize: 9,
-    fontWeight: '700',
-  },
-  listAside: {
-    minWidth: 52,
-    alignItems: 'flex-end',
-    gap: 8,
-  },
-  date: {
-    color: palette.faint,
-    fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  pages: {
-    color: palette.muted,
-    fontFamily: fonts.sans,
-    fontSize: 10,
-  },
+  listSelected: { backgroundColor: palette.limeSurface },
+  documentMeta: { color: palette.muted, fontSize: 13, lineHeight: 17 },
+  date: { color: palette.faint, fontSize: 12 },
   gridCard: {
     position: 'relative',
     minWidth: 0,
-    minHeight: 246,
+    minHeight: 224,
+    alignItems: 'center',
     padding: 12,
     gap: 5,
     borderRadius: radii.lg,
     backgroundColor: palette.paper,
   },
   documentSelected: { borderWidth: 2, borderColor: palette.limeDark, backgroundColor: palette.mint },
-  selectionCheck: { position: 'absolute', zIndex: 3, top: 8, right: 8, width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: 12, borderWidth: 2, borderColor: palette.lineStrong, backgroundColor: palette.paper },
+  gridCheck: { position: 'absolute', zIndex: 3, top: 8, right: 8 },
+  selectionCheck: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: 12, borderWidth: 2, borderColor: palette.lineStrong, backgroundColor: palette.paper },
   selectionCheckActive: { borderColor: palette.lime, backgroundColor: palette.lime },
   gridCardLeft: {
     marginRight: 5,
@@ -2144,22 +1916,7 @@ const styles = createThemedStyleSheet({
   gridCardRight: {
     marginLeft: 5,
   },
-  gridBody: {
-    gap: 5,
-  },
-  duplicateTag: {
-    maxWidth: 110,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: radii.pill,
-    backgroundColor: palette.dangerSurface,
-  },
-  duplicateTagText: {
-    color: palette.danger,
-    fontFamily: fonts.sans,
-    fontSize: 9,
-    fontWeight: '800',
-  },
+  gridBody: { gap: 4, alignSelf: 'stretch' },
   gridTitle: {
     color: palette.ink,
     fontFamily: fonts.sans,
@@ -2183,7 +1940,7 @@ const styles = createThemedStyleSheet({
   },
   emptyTitle: {
     color: palette.ink,
-    fontFamily: fonts.serif,
+    fontFamily: fonts.sans,
     fontSize: 25,
     fontWeight: '600',
     marginTop: 12,

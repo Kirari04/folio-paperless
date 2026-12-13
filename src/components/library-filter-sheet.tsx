@@ -1032,7 +1032,7 @@ const styles = createThemedStyleSheet({
   colorDot: { width: 10, height: 10, borderRadius: 5 },
   check: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: palette.lime },
   optionEmpty: { alignItems: 'center', paddingVertical: 42 },
-  optionEmptyTitle: { color: palette.ink, fontFamily: fonts.serif, fontSize: 22, fontWeight: '600' },
+  optionEmptyTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 22, fontWeight: '600' },
   optionEmptyCopy: { marginTop: 6, color: palette.muted, fontFamily: fonts.sans, fontSize: 11 },
   editorFooter: { paddingTop: 10, paddingBottom: 4, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },
   doneButton: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: radii.md, backgroundColor: palette.lime },

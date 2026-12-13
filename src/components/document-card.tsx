@@ -3,115 +3,68 @@ import { Text, View } from 'react-native';
 
 import { DocumentThumbnail } from '@/components/document-thumbnail';
 import { MotionPressable as Pressable } from '@/components/motion';
-import { createThemedStyleSheet, fonts, palette, radii } from '@/constants/theme';
+import { createThemedStyleSheet, palette, useThemedStyles, resolveThemedPalette } from '@/constants/theme';
 import { useI18n } from '@/context/ui-preferences-context';
+import { isPendingDocument } from '@/lib/document-routing';
 import { useRouter } from '@/lib/router';
-import { DocumentItem } from '@/types/document';
+import type { DocumentItem } from '@/types/document';
 
-export function DocumentCard({ document }: { document: DocumentItem }) {
+export function DocumentCard({ document, from }: { document: DocumentItem; from?: 'inbox' }) {
   const router = useRouter();
-  const { formatDocumentDate, formatNumber, t } = useI18n();
+  const { t, colorScheme } = useI18n();
+  const styles = useThemedStyles(themedStyles, colorScheme);
+  const target = { pathname: '/document/[id]' as const, params: { id: document.id, from } };
   return (
     <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={t('document.open', { title: document.title })}
-      onPressIn={() => router.preload({ pathname: '/document/[id]', params: { id: document.id } })}
-      onPress={() => router.push({ pathname: '/document/[id]', params: { id: document.id } })}
-      style={styles.card}>
-      <DocumentThumbnail document={document} />
-      <View style={styles.body}>
-        <Text numberOfLines={2} style={styles.title}>
-          {document.title}
-        </Text>
-        <Text numberOfLines={1} style={styles.correspondent}>
-          {document.correspondent}
-        </Text>
-        <View style={styles.footer}>
-          <Text style={styles.date}>{formatDocumentDate(document.addedAt ?? document.created)}</Text>
-          {!!document.duplicateDocumentIds?.length && (
-            <View accessibilityLabel={t('document.duplicateCount', { count: formatNumber(document.duplicateDocumentIds.length) })} style={styles.duplicateTag}>
-              <Text style={styles.duplicateTagText}>{t('document.duplicatesBadge', { count: formatNumber(document.duplicateDocumentIds.length) })}</Text>
-            </View>
-          )}
-          {document.tags.slice(0, 1).map((tag) => (
-            <View key={tag} style={styles.tag}>
-              <Text style={styles.tagText}>{tag}</Text>
-            </View>
-          ))}
-        </View>
-      </View>
-      <ChevronRight color={palette.faint} size={18} />
+      accessibilityLabel={t(isPendingDocument(document) ? 'inbox.viewProcessing' : 'document.open', { title: document.title })}
+      onPressIn={() => router.preload(target)}
+      onPress={() => router.push(target)}
+      style={styles.row}>
+      <DocumentRowContent document={document} />
+      <ChevronRight color={resolveThemedPalette(colorScheme).faint} size={17} />
     </Pressable>
   );
 }
 
-const styles = createThemedStyleSheet({
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    padding: 12,
-    borderRadius: radii.lg,
-    backgroundColor: palette.paper,
-    borderWidth: 1,
-    borderColor: palette.line,
-  },
-  pressed: {
-    opacity: 0.74,
-    transform: [{ scale: 0.99 }],
-  },
-  body: {
-    flex: 1,
-    alignSelf: 'stretch',
-    justifyContent: 'center',
-    gap: 3,
-  },
-  title: {
-    color: palette.ink,
-    fontFamily: fonts.sans,
-    fontSize: 16,
-    lineHeight: 20,
-    fontWeight: '700',
-  },
-  correspondent: {
-    color: palette.muted,
-    fontFamily: fonts.sans,
-    fontSize: 13,
-  },
-  footer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 5,
-  },
-  date: {
-    color: palette.faint,
-    fontFamily: fonts.sans,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  tag: {
-    backgroundColor: palette.canvas,
-    borderRadius: radii.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  duplicateTag: {
-    backgroundColor: palette.dangerSurface,
-    borderRadius: radii.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  duplicateTagText: {
-    color: palette.danger,
-    fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  tagText: {
-    color: palette.inkSoft,
-    fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '700',
-  },
+export function DocumentRowContent({ document, detailed = false }: { document: DocumentItem; detailed?: boolean }) {
+  const { formatDocumentDate, formatNumber, t, colorScheme } = useI18n();
+  const styles = useThemedStyles(themedStyles, colorScheme);
+  const date = formatDocumentDate(document.addedAt ?? document.created);
+  const duplicates = document.duplicateDocumentIds?.length ?? 0;
+  return (
+    <>
+      <DocumentThumbnail document={document} width={48} />
+      <View style={styles.body}>
+        <Text numberOfLines={2} style={styles.title}>{document.title}</Text>
+        <Text numberOfLines={1} style={styles.meta}>
+          {[document.correspondent, detailed && document.documentType].filter(Boolean).join(' · ')}
+        </Text>
+        <View style={styles.footer}>
+          <Text style={styles.date}>{date}</Text>
+          {document.processingError ? (
+            <Text numberOfLines={1} style={styles.alert}>{t('inbox.processingIssue')}</Text>
+          ) : isPendingDocument(document) ? (
+            <Text numberOfLines={1} style={styles.status}>{t('inbox.processing')}</Text>
+          ) : duplicates ? (
+            <Text numberOfLines={1} style={styles.alert}>{t('document.duplicatesBadge', { count: formatNumber(duplicates) })}</Text>
+          ) : detailed && document.tags.length > 0 ? (
+            <Text numberOfLines={1} style={styles.status}>{document.tags.slice(0, 2).join(' · ')}</Text>
+          ) : null}
+        </View>
+      </View>
+      {detailed && <Text style={styles.pages}>{t('library.pagesShort', { count: formatNumber(document.pageCount) })}</Text>}
+    </>
+  );
+}
+
+const themedStyles = createThemedStyleSheet({
+  row: { flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: palette.line },
+  body: { flex: 1, minWidth: 0, gap: 3 },
+  title: { color: palette.ink, fontSize: 16, lineHeight: 21, fontWeight: '600', letterSpacing: -0.2 },
+  meta: { color: palette.inkSoft, fontSize: 14, lineHeight: 18 },
+  footer: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  date: { color: palette.faint, fontSize: 12, lineHeight: 16 },
+  pages: { color: palette.muted, fontSize: 12, maxWidth: '22%' },
+  alert: { color: palette.danger, fontSize: 12, fontWeight: '600', flexShrink: 1 },
+  status: { color: palette.limeDark, fontSize: 12, flexShrink: 1 },
 });

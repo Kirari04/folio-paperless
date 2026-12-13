@@ -244,10 +244,10 @@ export const fonts = Platform.select({
 })!;
 
 export const radii = {
-  sm: 12,
-  md: 18,
-  lg: 26,
-  xl: 34,
+  sm: 9,
+  md: 12,
+  lg: 16,
+  xl: 22,
   pill: 999,
 } as const;
 
@@ -255,11 +255,11 @@ export const shadows = {
   card: Platform.select({
     ios: {
       shadowColor: palette.ink,
-      shadowOpacity: 0.08,
+      shadowOpacity: 0.04,
       shadowRadius: 18,
       shadowOffset: { width: 0, height: 8 },
     },
-    android: { elevation: 3 },
+    android: { elevation: 1 },
     web: { boxShadow: '0 10px 34px rgba(23,35,27,0.08)' },
   }),
   lift: Platform.select({

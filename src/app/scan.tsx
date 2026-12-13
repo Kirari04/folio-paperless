@@ -14,14 +14,12 @@ import {
   CircleAlert,
   Crop,
   FileUp,
-  Images,
-  Layers3,
+  ChevronRight,
   Plus,
   RotateCcw,
   RotateCw,
   ScanLine,
   Server,
-  Sparkles,
   Trash2,
   WandSparkles,
   X,
@@ -547,17 +545,22 @@ export default function ScanScreen() {
   async function pickFile() {
     if (smartLaunchRef.current || takingPhotoRef.current) return;
     autoLaunchRef.current = true;
-    const result = await DocumentPicker.getDocumentAsync({
-      copyToCacheDirectory: true,
-      multiple: true,
-      type: ['application/pdf', 'image/*'],
-    });
-    if (result.canceled) return;
+    if (savingRef.current) return;
+    savingRef.current = true;
     setDestinationVisible(false);
     setIsSaving(true);
     setSavingLabel(profileConfigured ? t('scan.securingCopies') : t('scan.adding'));
     setScanError(null);
+    let temporaryFiles: string[] = [];
     try {
+      const result = await DocumentPicker.getDocumentAsync({
+        copyToCacheDirectory: true,
+        multiple: true,
+        type: ['application/pdf', 'image/*'],
+      });
+      if (result.canceled) return;
+      temporaryFiles = result.assets.map((file) => file.uri);
+      if (!mountedRef.current) return;
       const files = result.assets.map((file) => ({
         uri: file.uri,
         name: file.name,
@@ -576,8 +579,9 @@ export default function ScanScreen() {
       setScanError(presentRuntimeError(error, t('scan.importError')));
       await hapticFeedback('error');
     } finally {
-      await discardTemporaryFiles(result.assets.map((file) => file.uri));
-      setIsSaving(false);
+      await discardTemporaryFiles(temporaryFiles);
+      savingRef.current = false;
+      if (mountedRef.current) setIsSaving(false);
     }
   }
 
@@ -959,6 +963,9 @@ export default function ScanScreen() {
     );
   }
 
+  const sources = preferManual ? ['manual', 'smart'] as const : ['smart', 'manual'] as const;
+  const disabled = isLaunchingSmart || isSaving || !!switchingProfileId;
+
   return (
     <SafeAreaView style={styles.launcher}>
       <View style={styles.launcherHeader}>
@@ -984,88 +991,58 @@ export default function ScanScreen() {
         />
       )}
 
-      <View style={styles.launcherBody}>
-        <View style={styles.smartMark}>
-          <View style={styles.smartMarkBack} />
-          <ScanLine color={palette.lime} size={48} strokeWidth={1.8} />
-          {isLaunchingSmart && <ActivityIndicator color={palette.onDark} style={styles.smartSpinner} />}
+      <ScrollView contentContainerStyle={styles.launcherBody}>
+        <View style={styles.sources}>
+          {sources.map((source) => {
+            const manual = source === 'manual';
+            if (!manual && hasGooglePlayServices === false) return null;
+            const preparing = !manual && isLaunchingSmart;
+            const SourceIcon = manual ? Camera : ScanLine;
+            return (
+              <Pressable
+                key={source}
+                accessibilityState={{ disabled, busy: preparing }}
+                disabled={disabled}
+                onPress={manual ? () => openManualCamera() : startSmartScan}
+                style={styles.source}>
+                <View style={styles.sourceIcon}>
+                  {preparing ? <ActivityIndicator color={palette.limeDark} /> : <SourceIcon color={palette.limeDark} size={23} />}
+                </View>
+                <View style={styles.sourceCopy}>
+                  <Text style={styles.sourceTitle}>
+                    {t(preparing ? 'scan.preparing' : manual ? 'scan.manualCamera' : 'scan.startSmart')}
+                  </Text>
+                  <Text style={styles.sourceDescription}>
+                    {t(preparing ? 'scan.firstRunCopy' : manual
+                      ? androidManualScanner ? 'scan.manualLauncherCopy' : 'scan.singlePageCopy'
+                      : 'scan.heroCopy')}
+                  </Text>
+                </View>
+                <ChevronRight color={palette.faint} size={18} />
+              </Pressable>
+            );
+          })}
+          <Pressable
+            disabled={disabled}
+            accessibilityState={{ disabled, busy: isSaving }}
+            onPress={pickFile}
+            style={[styles.source, styles.lastSource]}>
+            <View style={styles.sourceIcon}>
+              {isSaving ? <ActivityIndicator color={palette.limeDark} /> : <FileUp color={palette.limeDark} size={22} />}
+            </View>
+            <View style={styles.sourceCopy}>
+              <Text style={styles.sourceTitle}>{isSaving ? savingLabel : t('scan.importFile')}</Text>
+              <Text style={styles.sourceDescription}>{t('scan.fileCopy')}</Text>
+            </View>
+            <ChevronRight color={palette.faint} size={18} />
+          </Pressable>
         </View>
-        <Text style={styles.launcherTitle}>
-          {isLaunchingSmart ? t('scan.preparing') : t('scan.hero')}
-        </Text>
-        <Text style={styles.launcherCopy}>
-          {isLaunchingSmart
-            ? t('scan.firstRunCopy')
-            : t(preferManual ? 'scan.manualLauncherCopy' : 'scan.heroCopy')}
-        </Text>
-
-        {!preferManual && <View style={styles.capabilityList}>
-          <View style={styles.capabilityRow}>
-            <ScanLine color={palette.limeDark} size={18} />
-            <Text style={styles.capabilityText}>{t('scan.detect')}</Text>
-          </View>
-          <View style={styles.capabilityRow}>
-            <Layers3 color={palette.limeDark} size={18} />
-            <Text style={styles.capabilityText}>{t('scan.combine')}</Text>
-          </View>
-          <View style={styles.capabilityRow}>
-            <Sparkles color={palette.limeDark} size={18} />
-            <Text style={styles.capabilityText}>{t('scan.enhance')}</Text>
-          </View>
-        </View>}
-
         {!!scanError && (
           <View accessibilityLiveRegion="polite" style={styles.launcherError}>
             <Text style={styles.launcherErrorText}>{scanError}</Text>
           </View>
         )}
-      </View>
-
-      <View style={styles.launcherActions}>
-        <Pressable
-          disabled={isLaunchingSmart || isSaving || !!switchingProfileId}
-          haptic="light"
-          onPress={preferManual ? () => openManualCamera() : startSmartScan}
-          style={[
-            styles.smartScanButton,
-            (isLaunchingSmart || isSaving || !!switchingProfileId) && styles.disabledButton,
-          ]}>
-          {isLaunchingSmart ? (
-            <ActivityIndicator color={palette.accentInk} size="small" />
-          ) : (
-            preferManual
-              ? <Camera color={palette.accentInk} size={21} />
-              : <ScanLine color={palette.accentInk} size={21} />
-          )}
-          <Text style={styles.smartScanButtonText}>
-            {isLaunchingSmart ? t('scan.opening') : t(preferManual ? 'scan.manualCamera' : 'scan.startSmart')}
-          </Text>
-        </Pressable>
-        <View style={styles.secondaryActions}>
-          {hasGooglePlayServices !== false && (
-            <Pressable
-              disabled={isLaunchingSmart || isSaving || !!switchingProfileId}
-              onPress={preferManual ? startSmartScan : () => openManualCamera()}
-              style={styles.secondaryAction}>
-              {preferManual ? <ScanLine color={palette.ink} size={19} /> : <Camera color={palette.ink} size={19} />}
-              <Text style={styles.secondaryActionText}>{t(preferManual ? 'scan.startSmart' : 'scan.manualCamera')}</Text>
-            </Pressable>
-          )}
-          <Pressable
-            disabled={isLaunchingSmart || isSaving || !!switchingProfileId}
-            onPress={pickFile}
-            style={styles.secondaryAction}>
-            {isSaving ? (
-                  <ActivityIndicator color={palette.accentInk} size="small" />
-            ) : (
-              <Images color={palette.ink} size={19} />
-            )}
-            <Text numberOfLines={1} style={styles.secondaryActionText}>
-              {isSaving ? savingLabel : t('scan.importFile')}
-            </Text>
-          </Pressable>
-        </View>
-      </View>
+      </ScrollView>
       <DestinationPicker
         activeProfile={activeProfile}
         disabled={isSaving}
@@ -1153,7 +1130,7 @@ const styles = createThemedStyleSheet({
   },
   destinationTitle: {
     color: palette.ink,
-    fontFamily: fonts.serif,
+    fontFamily: fonts.sans,
     fontSize: 22,
     fontWeight: '700',
   },
@@ -1230,75 +1207,23 @@ const styles = createThemedStyleSheet({
     justifyContent: 'center',
     backgroundColor: palette.paper,
   },
-  launcherBody: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 28,
+  launcherBody: { padding: 18, alignItems: 'center' },
+  sources: {
+    width: '100%', maxWidth: 560, paddingHorizontal: 15, borderRadius: radii.lg,
+    backgroundColor: palette.paper, borderWidth: 1, borderColor: palette.line,
   },
-  smartMark: {
-    width: 126,
-    height: 126,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 40,
-    backgroundColor: palette.inverseSurface,
-    transform: [{ rotate: '-3deg' }],
-    ...shadows.lift,
+  source: {
+    paddingVertical: 21, flexDirection: 'row', alignItems: 'center', gap: 13,
+    borderBottomWidth: 1, borderColor: palette.line,
   },
-  smartMarkBack: {
-    position: 'absolute',
-    width: 92,
-    height: 106,
-    borderRadius: 16,
-    borderWidth: 2,
-    borderColor: palette.accentBorder,
+  lastSource: { borderBottomWidth: 0 },
+  sourceIcon: {
+    width: 44, height: 44, borderRadius: radii.md, alignItems: 'center',
+    justifyContent: 'center', backgroundColor: palette.limeSurface,
   },
-  smartSpinner: {
-    position: 'absolute',
-    right: 12,
-    top: 12,
-  },
-  launcherTitle: {
-    maxWidth: 360,
-    marginTop: 28,
-    color: palette.ink,
-    fontFamily: fonts.serif,
-    fontSize: 34,
-    lineHeight: 39,
-    fontWeight: '600',
-    textAlign: 'center',
-    letterSpacing: -0.7,
-  },
-  launcherCopy: {
-    maxWidth: 380,
-    marginTop: 11,
-    color: palette.muted,
-    fontFamily: fonts.sans,
-    fontSize: 13,
-    lineHeight: 20,
-    textAlign: 'center',
-  },
-  capabilityList: {
-    width: '100%',
-    maxWidth: 370,
-    gap: 13,
-    marginTop: 27,
-  },
-  capabilityRow: {
-    minHeight: 24,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
-  },
-  capabilityText: {
-    flex: 1,
-    color: palette.inkSoft,
-    fontFamily: fonts.sans,
-    fontSize: 12,
-    lineHeight: 17,
-    fontWeight: '700',
-  },
+  sourceCopy: { flex: 1, gap: 5 },
+  sourceTitle: { color: palette.ink, fontWeight: '600', fontSize: 17 },
+  sourceDescription: { color: palette.muted, fontSize: 14, lineHeight: 20 },
   launcherError: {
     width: '100%',
     maxWidth: 390,
@@ -1315,48 +1240,6 @@ const styles = createThemedStyleSheet({
     lineHeight: 17,
     fontWeight: '700',
     textAlign: 'center',
-  },
-  launcherActions: {
-    paddingHorizontal: 18,
-    paddingTop: 12,
-    paddingBottom: 12,
-  },
-  smartScanButton: {
-    height: 58,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 9,
-    borderRadius: radii.md,
-    backgroundColor: palette.lime,
-    ...shadows.card,
-  },
-  smartScanButtonText: {
-    color: palette.accentInk,
-    fontFamily: fonts.sans,
-    fontSize: 14,
-    fontWeight: '900',
-  },
-  secondaryActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 10,
-  },
-  secondaryAction: {
-    flex: 1,
-    minHeight: 52,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    borderRadius: radii.md,
-    backgroundColor: palette.paper,
-  },
-  secondaryActionText: {
-    color: palette.ink,
-    fontFamily: fonts.sans,
-    fontSize: 12,
-    fontWeight: '800',
   },
   disabledButton: {
     opacity: 0.55,
@@ -1397,7 +1280,7 @@ const styles = createThemedStyleSheet({
   permissionTitle: {
     marginTop: 22,
     color: palette.ink,
-    fontFamily: fonts.serif,
+    fontFamily: fonts.sans,
     fontSize: 32,
     lineHeight: 37,
     fontWeight: '600',

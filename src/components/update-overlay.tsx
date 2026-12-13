@@ -722,7 +722,7 @@ const styles = createThemedStyleSheet({
   },
   unsupportedTitle: {
     color: palette.ink,
-    fontFamily: fonts.serif,
+    fontFamily: fonts.sans,
     fontSize: 23,
     fontWeight: '600',
     textAlign: 'center',

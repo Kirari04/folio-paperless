@@ -1094,7 +1094,7 @@ const styles = createThemedStyleSheet({
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 16, backgroundColor: palette.paper },
   headerCopy: { flex: 1 },
   eyebrow: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, fontWeight: '800', textTransform: 'uppercase' },
-  title: { color: palette.ink, fontFamily: fonts.serif, fontSize: 27, fontWeight: '700' },
+  title: { color: palette.ink, fontFamily: fonts.sans, fontSize: 27, fontWeight: '700' },
   content: { width: '100%', maxWidth: 760, alignSelf: 'center', padding: 18, paddingBottom: 48, gap: 14 },
   card: { padding: 17, borderRadius: radii.lg, backgroundColor: palette.paper, gap: 13, ...shadows.card },
   sectionTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 15, fontWeight: '900' },

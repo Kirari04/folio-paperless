@@ -37,7 +37,6 @@ import {
 import { AppShell } from '@/components/app-shell';
 import { AnimatedSegmentedControl } from '@/components/animated-segmented-control';
 import { MotionPressable as Pressable, animateLayout, hapticFeedback } from '@/components/motion';
-import { FolioLogo } from '@/components/folio-logo';
 import { ProfileManagerSheet } from '@/components/profile-manager-sheet';
 import {
   createThemedStyleSheet,
@@ -120,6 +119,12 @@ export default function SettingsScreen() {
   } = useApp();
   const [profileManagerVisible, setProfileManagerVisible] = useState(false);
   const navigationRoute = useNavigationRoute();
+  const [openedConnectionsKey, setOpenedConnectionsKey] = useState<number | null>(null);
+  if (navigationRoute.pathname === '/settings' && navigationRoute.params.connections === 'open'
+      && navigationRoute.key !== openedConnectionsKey) {
+    setOpenedConnectionsKey(navigationRoute.key);
+    setProfileManagerVisible(true);
+  }
   const [connectRequest, setConnectRequest] = useState<ConnectionLinkRequest | null>(null);
   const [seenConnectRequestId, setSeenConnectRequestId] = useState<string | null>(null);
   const [cacheBusy, setCacheBusy] = useState<'clear' | 'pinned' | null>(null);
@@ -314,14 +319,10 @@ export default function SettingsScreen() {
     <>
     <AppShell showDemoBanner={false}>
       <View style={styles.header}>
-        <View>
-          <Text style={styles.eyebrow}>{t('settings.yourFolio')}</Text>
-          <Text style={styles.title}>{t('settings.title')}</Text>
-        </View>
-        <FolioLogo inverse size={44} />
+        <Text accessibilityRole="header" style={styles.title}>{t('settings.title')}</Text>
       </View>
 
-      <View style={[styles.connectionCard, connected && styles.connectionCardConnected]}>
+      <View style={styles.connectionCard}>
         <View style={styles.connectionTop}>
           <View style={[styles.serverIcon, connected && styles.serverIconConnected]}>
             {connected ? (
@@ -409,7 +410,7 @@ export default function SettingsScreen() {
         )}
       </View>
 
-      <Text style={styles.connectLinkHint}>{t('settings.connectLinkHint')}</Text>
+      {!profileConfigured && <Text style={styles.connectLinkHint}>{t('settings.connectLinkHint')}</Text>}
 
       <Text style={styles.sectionLabel}>{t('settings.appearanceSection')}</Text>
       <View style={styles.settingsGroup}>
@@ -895,31 +896,13 @@ const themedStyles = createThemedStyleSheet({
     marginTop: 8,
     marginBottom: 22,
   },
-  eyebrow: {
-    color: palette.muted,
-    fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 1.2,
-    marginBottom: 4,
-  },
-  title: {
-    color: palette.ink,
-    fontFamily: fonts.serif,
-    fontSize: 40,
-    fontWeight: '600',
-    letterSpacing: -1.3,
-  },
+  title: { color: palette.ink, fontFamily: fonts.sans, fontSize: 30, fontWeight: '700', letterSpacing: -0.7 },
   connectionCard: {
     padding: 17,
     borderRadius: radii.lg,
     backgroundColor: palette.paper,
     borderWidth: 1,
     borderColor: palette.line,
-  },
-  connectionCardConnected: {
-    backgroundColor: palette.mint,
-    borderColor: palette.lineStrong,
   },
   connectionTop: {
     flexDirection: 'row',
@@ -949,7 +932,7 @@ const themedStyles = createThemedStyleSheet({
     color: palette.ink,
     fontFamily: fonts.sans,
     fontSize: 15,
-    fontWeight: '900',
+    fontWeight: '600',
   },
   liveDot: {
     width: 7,
@@ -960,7 +943,7 @@ const themedStyles = createThemedStyleSheet({
   connectionSubtitle: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     lineHeight: 16,
     marginTop: 3,
   },
@@ -968,8 +951,8 @@ const themedStyles = createThemedStyleSheet({
   inputLabel: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 9,
-    fontWeight: '900',
+    fontSize: 11,
+    fontWeight: '600',
     letterSpacing: 0.9,
     marginBottom: 6,
     marginTop: 10,
@@ -994,19 +977,19 @@ const themedStyles = createThemedStyleSheet({
     flex: 1,
     color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 13,
+    fontSize: 15,
   },
   error: {
     color: palette.danger,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     lineHeight: 16,
     marginTop: 9,
   },
   preferenceError: {
     color: palette.danger,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     lineHeight: 16,
     paddingHorizontal: 12,
     marginTop: 9,
@@ -1041,8 +1024,8 @@ const themedStyles = createThemedStyleSheet({
   cancelText: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 13,
-    fontWeight: '800',
+    fontSize: 15,
+    fontWeight: '600',
   },
   sheetConnectButton: {
     flex: 1,
@@ -1061,8 +1044,8 @@ const themedStyles = createThemedStyleSheet({
   connectButtonText: {
     color: palette.accentInk,
     fontFamily: fonts.sans,
-    fontSize: 13,
-    fontWeight: '900',
+    fontSize: 15,
+    fontWeight: '600',
   },
   serverStats: {
     minHeight: 75,
@@ -1086,20 +1069,20 @@ const themedStyles = createThemedStyleSheet({
     flex: 1,
     color: palette.inkSoft,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
     lineHeight: 16,
   },
   serverStatValue: {
     color: palette.ink,
-    fontFamily: fonts.serif,
+    fontFamily: fonts.sans,
     fontSize: 23,
     fontWeight: '700',
   },
   serverStatLabel: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 9,
+    fontSize: 11,
     marginTop: 1,
   },
   serverDivider: {
@@ -1134,7 +1117,7 @@ const themedStyles = createThemedStyleSheet({
   changeServer: {
     color: palette.inkSoft,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   connectLinkHint: {
@@ -1153,7 +1136,7 @@ const themedStyles = createThemedStyleSheet({
   disconnectText: {
     color: palette.danger,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   successBanner: {
@@ -1169,15 +1152,15 @@ const themedStyles = createThemedStyleSheet({
   successText: {
     color: palette.accentInk,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   sectionLabel: {
-    color: palette.muted,
+    color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 9,
-    fontWeight: '900',
-    letterSpacing: 1.1,
+    fontSize: 18,
+    fontWeight: '600',
+    letterSpacing: -0.3,
     marginTop: 27,
     marginBottom: 9,
   },
@@ -1190,6 +1173,7 @@ const themedStyles = createThemedStyleSheet({
   },
   settingRow: {
     minHeight: 72,
+    paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 11,
@@ -1201,6 +1185,7 @@ const themedStyles = createThemedStyleSheet({
   },
   preferenceControl: {
     paddingVertical: 15,
+    gap: 10,
     borderBottomWidth: 1,
     borderColor: palette.line,
   },
@@ -1224,13 +1209,13 @@ const themedStyles = createThemedStyleSheet({
   settingTitle: {
     color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 13,
-    fontWeight: '800',
+    fontSize: 15,
+    fontWeight: '600',
   },
   settingSubtitle: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 10,
+    fontSize: 12,
     marginTop: 3,
   },
   storageCard: {
@@ -1249,21 +1234,21 @@ const themedStyles = createThemedStyleSheet({
   storageTitle: {
     color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 13,
-    fontWeight: '900',
+    fontSize: 15,
+    fontWeight: '600',
   },
   storageSubtitle: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 10,
+    fontSize: 12,
     lineHeight: 15,
     marginTop: 3,
   },
   storageTotal: {
     color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '900',
+    fontSize: 12,
+    fontWeight: '600',
     textAlign: 'right',
   },
   storageBreakdown: {
@@ -1277,15 +1262,15 @@ const themedStyles = createThemedStyleSheet({
   storageMetric: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 10,
+    fontSize: 12,
     lineHeight: 15,
   },
   quotaControl: { paddingTop: 13 },
   quotaTitle: {
     color: palette.inkSoft,
     fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '600',
     marginBottom: 8,
   },
   storageActions: { marginTop: 10 },
@@ -1312,14 +1297,14 @@ const themedStyles = createThemedStyleSheet({
   storageActionTitle: {
     color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: 13,
+    fontWeight: '600',
   },
   storageActionSubtitle: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 9,
-    lineHeight: 14,
+    fontSize: 11,
+    lineHeight: 17,
     marginTop: 2,
   },
   storageActionAffordance: {
@@ -1336,8 +1321,8 @@ const themedStyles = createThemedStyleSheet({
   storageActionAffordanceText: {
     color: palette.limeDark,
     fontFamily: fonts.sans,
-    fontSize: 9,
-    fontWeight: '900',
+    fontSize: 11,
+    fontWeight: '600',
   },
   storageActionAffordanceTextDanger: {
     color: palette.danger,
@@ -1359,14 +1344,14 @@ const themedStyles = createThemedStyleSheet({
     color: palette.ink,
     fontFamily: fonts.sans,
     fontSize: 8,
-    fontWeight: '900',
+    fontWeight: '600',
     letterSpacing: 0.6,
   },
   updateBadgeTextAccent: { color: palette.accentInk },
   privacyNote: {
     color: palette.faint,
     fontFamily: fonts.sans,
-    fontSize: 10,
+    fontSize: 12,
     lineHeight: 16,
     textAlign: 'center',
     paddingHorizontal: 20,
