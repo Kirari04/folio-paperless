@@ -1,22 +1,28 @@
-import { useIsFocused, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { FlashList } from '@shopify/flash-list';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
 import {
+  ArrowLeft,
+  ArrowRight,
   Camera,
   Check,
   ChevronLeft,
   ChevronDown,
   CircleAlert,
+  Crop,
   FileUp,
   Images,
   Layers3,
+  Plus,
   RotateCcw,
+  RotateCw,
   ScanLine,
   Server,
   Sparkles,
+  Trash2,
   WandSparkles,
   X,
   Zap,
@@ -25,6 +31,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   Linking,
   Modal,
   Platform,
@@ -36,18 +43,26 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MotionPressable as Pressable, animateLayout, hapticFeedback } from '@/components/motion';
+import { ScanPageEditor } from '@/components/scan-page-editor';
 import { createThemedStyleSheet, fonts, palette, radii, shadows } from '@/constants/theme';
 import { useAppPrivacy } from '@/context/app-privacy-context';
 import { useApp } from '@/context/app-context';
 import { useI18n, type TranslationKey } from '@/i18n';
 import { presentRuntimeError } from '@/i18n/error-presentation';
 import {
-  discardSmartScan,
+  androidManualScanner,
+  discardScan,
   discardTemporaryFiles,
+  editManualScanPage,
+  FULL_SCAN_PAGE,
   launchSmartScanner,
-  prepareSmartScan,
+  MAX_MANUAL_SCAN_PAGES,
+  prepareScan,
+  pruneStaleScanFiles,
+  retainManualScanPhoto,
   SmartScannerUnavailableError,
-  SmartScanSession,
+  type ScanPage,
+  type ScanSession,
 } from '@/lib/document-scanner';
 import { scheduleScannerLaunch } from '@/lib/scan-auto-launch';
 import { useRouter } from '@/lib/router';
@@ -181,23 +196,32 @@ export default function ScanScreen() {
   const { formatNumber, t } = useI18n();
   const cameraRef = useRef<CameraView>(null);
   const mountedRef = useRef(true);
-  const scanSessionRef = useRef<SmartScanSession | null>(null);
+  const scanSessionRef = useRef<ScanSession | null>(null);
   const focused = useIsFocused();
   const { appActive, locked } = useAppPrivacy();
   const autoLaunchRef = useRef(false);
   const smartLaunchRef = useRef(false);
+  const takingPhotoRef = useRef(false);
+  const editingPageRef = useRef(false);
+  const savingRef = useRef(false);
   const [permission, requestPermission] = useCameraPermissions();
   const [manualMode, setManualMode] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
   const [torch, setTorch] = useState(false);
   const [captureKind, setCaptureKind] = useState<CaptureKind>('smart');
-  const [scanSession, setScanSession] = useState<SmartScanSession | null>(null);
+  const [scanSession, setScanSession] = useState<ScanSession | null>(null);
   const [selectedPage, setSelectedPage] = useState(0);
   const [isLaunchingSmart, setIsLaunchingSmart] = useState(false);
+  const [hasGooglePlayServices] = useState(() => androidManualScanner?.hasGooglePlayServices?.());
+  const [preferManual, setPreferManual] = useState(hasGooglePlayServices === false);
   const [isTakingPhoto, setIsTakingPhoto] = useState(false);
+  const [replacingPage, setReplacingPage] = useState<number | null>(null);
+  const [cropOpen, setCropOpen] = useState(false);
+  const [isEditingPage, setIsEditingPage] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [savingLabel, setSavingLabel] = useState(() => t('scan.uploading'));
   const [scanError, setScanError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [destinationVisible, setDestinationVisible] = useState(false);
   const [switchingProfileId, setSwitchingProfileId] = useState<string | null>(null);
   const [requestedProfileId, setRequestedProfileId] = useState<string | null>(null);
@@ -214,24 +238,25 @@ export default function ScanScreen() {
     switchProfile,
   } = useApp();
 
-  const rememberScanSession = useCallback((session: SmartScanSession | null) => {
+  const rememberScanSession = useCallback((session: ScanSession | null) => {
     scanSessionRef.current = session;
     setScanSession(session);
   }, []);
 
   useEffect(() => {
     mountedRef.current = true;
+    void pruneStaleScanFiles();
     return () => {
       mountedRef.current = false;
       const abandonedSession = scanSessionRef.current;
       scanSessionRef.current = null;
-      if (abandonedSession) void discardSmartScan(abandonedSession);
+      if (abandonedSession) void discardScan(abandonedSession);
     };
   }, []);
 
   useEffect(() => {
-    navigation.setOptions({ gestureEnabled: !isSaving });
-  }, [isSaving, navigation]);
+    navigation.setOptions({ gestureEnabled: !isSaving && !isEditingPage });
+  }, [isEditingPage, isSaving, navigation]);
 
   const startSmartScan = useCallback(async () => {
     if (smartLaunchRef.current) return;
@@ -241,7 +266,10 @@ export default function ScanScreen() {
     setScanError(null);
     try {
       const result = await launchSmartScanner();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) {
+        if (result) await discardScan(result);
+        return;
+      }
       if (result) {
         animateLayout();
         setCaptureKind('smart');
@@ -251,6 +279,7 @@ export default function ScanScreen() {
       }
     } catch (error) {
       if (!mountedRef.current) return;
+      if (androidManualScanner) setPreferManual(true);
       setScanError(smartScannerMessage(error, t));
       await hapticFeedback('error');
     } finally {
@@ -261,7 +290,7 @@ export default function ScanScreen() {
 
   useEffect(() => scheduleScannerLaunch({
     platform: Platform.OS,
-    ready: preferencesReady && !isBootstrapping,
+    ready: preferencesReady && !isBootstrapping && !preferManual,
     enabled: preferences.autoLaunchScanner,
     profileCount: profiles.length,
     focused,
@@ -269,7 +298,7 @@ export default function ScanScreen() {
     locked,
   }, autoLaunchRef, startSmartScan), [
     appActive, focused, isBootstrapping, locked, preferences.autoLaunchScanner,
-    preferencesReady, profiles.length, startSmartScan,
+    preferManual, preferencesReady, profiles.length, startSmartScan,
   ]);
 
   async function selectDestination(profileId: string) {
@@ -309,95 +338,214 @@ export default function ScanScreen() {
     return () => cancelAnimationFrame(frame);
   }, [activeProfile?.id, completedSwitchId, requestedProfileId]);
 
-  function openManualCamera() {
+  function openManualCamera(replaceIndex: number | null = null) {
+    if (smartLaunchRef.current || savingRef.current || editingPageRef.current) return;
     autoLaunchRef.current = true;
     animateLayout();
     setScanError(null);
     setCameraReady(false);
+    setReplacingPage(replaceIndex);
     setManualMode(true);
   }
 
-  function closeManualCamera() {
+  const attachCamera = useCallback((camera: CameraView | null) => {
+    cameraRef.current = camera;
+    if (!camera) {
+      setCameraReady(false);
+      setTorch(false);
+    }
+  }, []);
+
+  const closeManualCamera = useCallback(() => {
+    if (takingPhotoRef.current) return;
     animateLayout();
     setTorch(false);
     setCameraReady(false);
     setManualMode(false);
     setScanError(null);
+  }, []);
+
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'android') return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (savingRef.current || editingPageRef.current || takingPhotoRef.current) return true;
+      if (!manualMode) return false;
+      closeManualCamera();
+      return true;
+    });
+    return () => back.remove();
+  }, [closeManualCamera, manualMode]));
+
+  function updateManualPages(pages: ScanPage[], selected: number) {
+    const previous = scanSessionRef.current;
+    const retained = new Set(pages.flatMap((page) => [page.uri, page.source?.uri]));
+    const unused = previous?.pages.flatMap((page) => [page.uri, page.source?.uri])
+      .filter((uri) => !retained.has(uri)) ?? [];
+    rememberScanSession(pages.length ? { pages } : null);
+    setSelectedPage(selected);
+    setSaveError(null);
+    void discardTemporaryFiles([...unused, previous?.pdfUri]);
   }
 
   async function takePhoto() {
-    if (!cameraRef.current || !cameraReady || isTakingPhoto) return;
+    if (!cameraRef.current || !cameraReady || takingPhotoRef.current) return;
+    const previous = scanSessionRef.current?.pages ?? [];
+    if (replacingPage === null && previous.length >= MAX_MANUAL_SCAN_PAGES) return;
+    takingPhotoRef.current = true;
     setIsTakingPhoto(true);
     setScanError(null);
+    let unstoredUri: string | undefined;
     try {
       const photo = await cameraRef.current.takePictureAsync({
         quality: 0.92,
         skipProcessing: false,
       });
+      unstoredUri = photo.uri;
+      if (!mountedRef.current) return;
+      unstoredUri = await retainManualScanPhoto(unstoredUri);
+      if (!mountedRef.current) return;
+      const page: ScanPage = {
+        uri: unstoredUri,
+        ...(androidManualScanner ? { source: { uri: unstoredUri, width: photo.width, height: photo.height } } : {}),
+      };
       animateLayout();
       setCaptureKind('manual');
-      setSelectedPage(0);
-      rememberScanSession({ pages: [{ uri: photo.uri }] });
+      setManualMode(false);
+      setTorch(false);
+      if (replacingPage === null) {
+        updateManualPages([...previous, page], previous.length);
+      } else {
+        const pages = [...previous];
+        pages[replacingPage] = page;
+        updateManualPages(pages, replacingPage);
+      }
+      unstoredUri = undefined;
       await hapticFeedback('medium');
     } catch (error) {
       setScanError(presentRuntimeError(error, t('scan.cameraError')));
       await hapticFeedback('error');
     } finally {
+      if (unstoredUri) await discardTemporaryFiles([unstoredUri]);
+      takingPhotoRef.current = false;
       setIsTakingPhoto(false);
     }
   }
 
+  async function editPage(corners: number[], turns: number) {
+    const session = scanSessionRef.current;
+    const source = session?.pages[selectedPage]?.source;
+    if (!session || !source || editingPageRef.current || savingRef.current) return;
+    editingPageRef.current = true;
+    setIsEditingPage(true);
+    setScanError(null);
+    try {
+      const page = await editManualScanPage(source, corners, turns);
+      if (!mountedRef.current) {
+        await discardTemporaryFiles([page.uri]);
+        return;
+      }
+      const pages = [...session.pages];
+      pages[selectedPage] = page;
+      updateManualPages(pages, selectedPage);
+      setCropOpen(false);
+    } catch {
+      setScanError(t('scan.editPageError'));
+    } finally {
+      editingPageRef.current = false;
+      setIsEditingPage(false);
+    }
+  }
+
+  function movePage(offset: number) {
+    if (!scanSession || savingRef.current || editingPageRef.current) return;
+    const nextIndex = selectedPage + offset;
+    if (nextIndex < 0 || nextIndex >= scanSession.pages.length) return;
+    const pages = [...scanSession.pages];
+    [pages[selectedPage], pages[nextIndex]] = [pages[nextIndex], pages[selectedPage]];
+    updateManualPages(pages, nextIndex);
+  }
+
+  function removePage() {
+    if (!scanSession || savingRef.current || editingPageRef.current) return;
+    const pages = scanSession.pages.filter((_, index) => index !== selectedPage);
+    updateManualPages(pages, Math.max(0, Math.min(selectedPage, pages.length - 1)));
+    if (!pages.length) openManualCamera();
+  }
+
   async function uploadScan() {
-    if (!scanSession || isSaving) return;
+    if (!scanSession || savingRef.current || editingPageRef.current) return;
+    savingRef.current = true;
     setDestinationVisible(false);
     setIsSaving(true);
     setScanError(null);
-    setSavingLabel(scanSession.pages.length > 1 && !scanSession.pdfUri
+    setSaveError(null);
+    setSavingLabel(!scanSession.pdfUri && (scanSession.pages.length > 1 || (captureKind === 'manual' && androidManualScanner))
       ? t('scan.preparingPdf')
       : t('scan.uploading'));
     try {
-      const file = await prepareSmartScan(scanSession);
+      const file = await prepareScan(scanSession, captureKind);
+      if (!mountedRef.current) {
+        await discardTemporaryFiles([file.uri]);
+        return;
+      }
       const preparedSession = !scanSession.pdfUri && file.mimeType === 'application/pdf'
         ? { ...scanSession, pdfUri: file.uri }
         : scanSession;
       if (preparedSession !== scanSession) rememberScanSession(preparedSession);
       setSavingLabel(profileConfigured ? t('scan.securingCopy') : t('scan.adding'));
-      const intake = profileConfigured ? await prepareDocuments([file], 'camera') : null;
+      // Review retains the only source file and shows staging rejections inline.
+      const intake = profileConfigured
+        ? await prepareDocuments([file], 'camera', { recordFullyRejectedBatch: false })
+        : null;
+      if (intake && !intake.accepted.length) {
+        if (mountedRef.current) {
+          setSaveError(intake.rejected[0]?.error.message ?? t('scan.saveError'));
+          await hapticFeedback('error');
+        }
+        return;
+      }
       if (!profileConfigured) await importDocument(file);
       await hapticFeedback('confirm');
       scanSessionRef.current = null;
-      await discardSmartScan(preparedSession);
+      await discardScan(preparedSession);
+      if (!mountedRef.current) return;
       if (intake?.batchId) {
         router.replace({ pathname: '/intake', params: { batchId: intake.batchId } });
       } else {
         router.replace('/inbox');
       }
     } catch (error) {
-      setScanError(presentRuntimeError(error, t('scan.saveError')));
+      setSaveError(presentRuntimeError(error, t('scan.saveError')));
       await hapticFeedback('error');
     } finally {
+      savingRef.current = false;
       setIsSaving(false);
     }
   }
 
   function rescan() {
-    if (isSaving) return;
+    if (isSaving || editingPageRef.current) return;
+    if (captureKind === 'manual' && androidManualScanner) {
+      openManualCamera(selectedPage);
+      return;
+    }
     const discardedSession = scanSessionRef.current;
     scanSessionRef.current = null;
     animateLayout();
     setScanSession(null);
-    if (discardedSession) void discardSmartScan(discardedSession);
+    if (discardedSession) void discardScan(discardedSession);
     setSelectedPage(0);
     setScanError(null);
+    setSaveError(null);
     if (captureKind === 'manual') {
-      setManualMode(true);
-      setCameraReady(false);
+      openManualCamera();
       return;
     }
     void startSmartScan();
   }
 
   async function pickFile() {
+    if (smartLaunchRef.current || takingPhotoRef.current) return;
     autoLaunchRef.current = true;
     const result = await DocumentPicker.getDocumentAsync({
       copyToCacheDirectory: true,
@@ -433,10 +581,13 @@ export default function ScanScreen() {
     }
   }
 
-  if (scanSession) {
+  if (scanSession && !manualMode) {
     const pageCount = scanSession.pages.length;
     const currentPage = scanSession.pages[Math.min(selectedPage, pageCount - 1)];
     const smart = captureKind === 'smart';
+    const source = currentPage.source;
+    const editable = !smart && !!source;
+    const reviewBusy = isSaving || isEditingPage || !!switchingProfileId;
 
     return (
       <View style={styles.reviewRoot}>
@@ -444,7 +595,7 @@ export default function ScanScreen() {
           <View style={styles.reviewHeader}>
             <Pressable
               accessibilityLabel={t('scan.closeReview')}
-              disabled={isSaving}
+              disabled={reviewBusy}
               onPress={() => router.back()}
               style={styles.lightIconButton}>
               <X color={palette.ink} size={21} />
@@ -463,14 +614,14 @@ export default function ScanScreen() {
 
         {!!activeProfile && (
           <DestinationControl
-            disabled={isSaving || !!switchingProfileId}
+            disabled={reviewBusy}
             onPress={() => setDestinationVisible(true)}
             profile={activeProfile}
             t={t}
           />
         )}
 
-        <View style={styles.previewStage}>
+        <View style={[styles.previewStage, editable && styles.manualPreviewStage]}>
           <Image
             accessibilityLabel={t('scan.previewPage', { page: formatNumber(selectedPage + 1) })}
             contentFit="contain"
@@ -501,17 +652,49 @@ export default function ScanScreen() {
             <Text style={styles.reviewMetaText}>
               {smart
                 ? t('scan.smartHandled')
-                : t('scan.manualHint')}
+                : t(editable ? 'scan.manualPdfHint' : 'scan.manualHint')}
             </Text>
           </View>
         </View>
+
+        {editable && source && (
+          <View style={styles.pageActions}>
+            <Pressable accessibilityLabel={t('scan.adjustCorners')} disabled={reviewBusy}
+              onPress={() => { setScanError(null); setCropOpen(true); }} style={styles.pageAction}>
+              <Crop color={palette.ink} size={20} />
+            </Pressable>
+            <Pressable accessibilityLabel={t('scan.rotatePage')} disabled={reviewBusy}
+              onPress={() => void editPage(source.corners ?? FULL_SCAN_PAGE, ((source.turns ?? 0) + 1) % 4)}
+              style={styles.pageAction}>
+              {isEditingPage && !cropOpen
+                ? <ActivityIndicator color={palette.ink} size="small" />
+                : <RotateCw color={palette.ink} size={20} />}
+            </Pressable>
+            {pageCount > 1 && (
+              <>
+                <Pressable accessibilityLabel={t('scan.movePageEarlier')} disabled={reviewBusy || selectedPage === 0}
+                  onPress={() => movePage(-1)} style={styles.pageAction}>
+                  <ArrowLeft color={selectedPage === 0 ? palette.muted : palette.ink} size={20} />
+                </Pressable>
+                <Pressable accessibilityLabel={t('scan.movePageLater')} disabled={reviewBusy || selectedPage === pageCount - 1}
+                  onPress={() => movePage(1)} style={styles.pageAction}>
+                  <ArrowRight color={selectedPage === pageCount - 1 ? palette.muted : palette.ink} size={20} />
+                </Pressable>
+              </>
+            )}
+            <Pressable accessibilityLabel={t('scan.removePage')} disabled={reviewBusy}
+              onPress={removePage} style={styles.pageAction}>
+              <Trash2 color={palette.ink} size={19} />
+            </Pressable>
+          </View>
+        )}
 
         {pageCount > 1 && (
           <FlashList
             contentContainerStyle={styles.thumbnailContent}
             data={scanSession.pages}
             drawDistance={180}
-            extraData={selectedPage}
+            extraData={`${selectedPage}:${reviewBusy}`}
             horizontal
             ItemSeparatorComponent={() => <View style={styles.thumbnailSeparator} />}
             keyExtractor={(page, index) => `${page.uri}-${index}`}
@@ -520,9 +703,12 @@ export default function ScanScreen() {
               return (
                 <Pressable
                   accessibilityLabel={t('scan.showPage', { page: formatNumber(index + 1) })}
-                  accessibilityState={{ selected }}
+                  accessibilityState={{ selected, disabled: reviewBusy }}
+                  disabled={reviewBusy}
                   haptic="selection"
-                  onPress={() => setSelectedPage(index)}
+                  onPress={() => {
+                    if (!savingRef.current && !editingPageRef.current) setSelectedPage(index);
+                  }}
                   style={[styles.thumbnailButton, selected && styles.thumbnailButtonSelected]}>
                   <Image
                     contentFit="cover"
@@ -544,7 +730,7 @@ export default function ScanScreen() {
         )}
 
         <SafeAreaView edges={['bottom']} style={styles.reviewActionsSafe}>
-          {!!scanError && (
+          {!!(scanError || saveError) && !cropOpen && (
             <View
               accessibilityLiveRegion="assertive"
               accessibilityRole="alert"
@@ -553,22 +739,30 @@ export default function ScanScreen() {
                 <CircleAlert color={palette.danger} size={18} />
               </View>
               <View style={styles.inlineErrorCopy}>
-                <Text style={styles.inlineErrorTitle}>{t('scan.uploadFailed')}</Text>
-                <Text style={styles.inlineErrorText}>{scanError}</Text>
+                {!scanError && saveError && profileConfigured && (
+                  <Text style={styles.inlineErrorTitle}>{t('scan.uploadFailed')}</Text>
+                )}
+                <Text style={styles.inlineErrorText}>{scanError ?? saveError}</Text>
               </View>
             </View>
           )}
+          {editable && pageCount < MAX_MANUAL_SCAN_PAGES && (
+            <Pressable disabled={reviewBusy} onPress={() => openManualCamera()} style={styles.addPageButton}>
+              <Plus color={palette.ink} size={20} />
+              <Text style={styles.rescanText}>{t('scan.addPage')}</Text>
+            </Pressable>
+          )}
           <View style={styles.reviewActions}>
             <Pressable
-              disabled={isSaving || !!switchingProfileId}
+              disabled={reviewBusy}
               haptic="light"
               onPress={rescan}
               style={[styles.rescanButton, isSaving && styles.disabledButton]}>
               <RotateCcw color={palette.ink} size={19} />
-              <Text style={styles.rescanText}>{t('scan.rescan')}</Text>
+              <Text style={styles.rescanText}>{t(editable ? 'scan.retakePage' : 'scan.rescan')}</Text>
             </Pressable>
             <Pressable
-              disabled={isSaving || !!switchingProfileId}
+              disabled={reviewBusy}
               haptic="none"
               onPress={uploadScan}
               style={[
@@ -583,7 +777,7 @@ export default function ScanScreen() {
               <Text style={styles.uploadButtonText}>
                 {isSaving
                   ? savingLabel
-                  : scanError
+                  : saveError
                     ? profileConfigured
                       ? t('scan.retryUpload')
                       : t('scan.retryAdding')
@@ -608,11 +802,21 @@ export default function ScanScreen() {
           t={t}
           visible={destinationVisible}
         />
+        {cropOpen && source && (
+          <ScanPageEditor
+            source={source}
+            saving={isEditingPage}
+            error={scanError}
+            onApply={(corners) => void editPage(corners, source.turns ?? 0)}
+            onClose={() => { setCropOpen(false); setScanError(null); }}
+          />
+        )}
       </View>
     );
   }
 
   if (manualMode) {
+    if (!focused || !appActive || locked) return null;
     if (!permission) {
       return (
         <View style={styles.loading}>
@@ -667,7 +871,7 @@ export default function ScanScreen() {
             setCameraReady(false);
             setScanError(message || t('scan.previewError'));
           }}
-          ref={cameraRef}
+          ref={attachCamera}
           style={StyleSheet.absoluteFill}
         />
         <View style={styles.scrimTop} />
@@ -677,13 +881,18 @@ export default function ScanScreen() {
           <View style={styles.cameraTopbar}>
             <Pressable
               accessibilityLabel={t('scan.backOptions')}
+              disabled={isTakingPhoto}
               onPress={closeManualCamera}
               style={styles.darkIconButton}>
               <ChevronLeft color={palette.onDark} size={23} />
             </Pressable>
             <View style={styles.cameraTitleWrap}>
               <Text style={styles.cameraTitle}>{t('scan.manualCapture')}</Text>
-              <Text style={styles.cameraSubtitle}>{t('scan.singlePageFallback')}</Text>
+              <Text style={styles.cameraSubtitle}>
+                {androidManualScanner
+                  ? t('scan.capturePage', { page: formatNumber((replacingPage ?? scanSession?.pages.length ?? 0) + 1) })
+                  : t('scan.singlePageFallback')}
+              </Text>
             </View>
             <Pressable
               accessibilityLabel={torch ? t('scan.torchOff') : t('scan.torchOn')}
@@ -718,12 +927,15 @@ export default function ScanScreen() {
                 <Text style={styles.cameraErrorText}>{scanError}</Text>
               </View>
             )}
-            <Pressable
-              accessibilityLabel={t('scan.importDocument')}
-              onPress={pickFile}
-              style={styles.cameraControlButton}>
-              <FileUp color={palette.onDark} size={21} />
-            </Pressable>
+            {scanSession ? <View style={styles.cameraControlSpacer} /> : (
+              <Pressable
+                accessibilityLabel={t('scan.importDocument')}
+                disabled={isTakingPhoto}
+                onPress={pickFile}
+                style={styles.cameraControlButton}>
+                <FileUp color={palette.onDark} size={21} />
+              </Pressable>
+            )}
             <Pressable
               accessibilityLabel={t('scan.takePicture')}
               disabled={!cameraReady || isTakingPhoto}
@@ -784,10 +996,10 @@ export default function ScanScreen() {
         <Text style={styles.launcherCopy}>
           {isLaunchingSmart
             ? t('scan.firstRunCopy')
-            : t('scan.heroCopy')}
+            : t(preferManual ? 'scan.manualLauncherCopy' : 'scan.heroCopy')}
         </Text>
 
-        <View style={styles.capabilityList}>
+        {!preferManual && <View style={styles.capabilityList}>
           <View style={styles.capabilityRow}>
             <ScanLine color={palette.limeDark} size={18} />
             <Text style={styles.capabilityText}>{t('scan.detect')}</Text>
@@ -800,7 +1012,7 @@ export default function ScanScreen() {
             <Sparkles color={palette.limeDark} size={18} />
             <Text style={styles.capabilityText}>{t('scan.enhance')}</Text>
           </View>
-        </View>
+        </View>}
 
         {!!scanError && (
           <View accessibilityLiveRegion="polite" style={styles.launcherError}>
@@ -813,7 +1025,7 @@ export default function ScanScreen() {
         <Pressable
           disabled={isLaunchingSmart || isSaving || !!switchingProfileId}
           haptic="light"
-          onPress={startSmartScan}
+          onPress={preferManual ? () => openManualCamera() : startSmartScan}
           style={[
             styles.smartScanButton,
             (isLaunchingSmart || isSaving || !!switchingProfileId) && styles.disabledButton,
@@ -821,20 +1033,24 @@ export default function ScanScreen() {
           {isLaunchingSmart ? (
             <ActivityIndicator color={palette.accentInk} size="small" />
           ) : (
-            <ScanLine color={palette.accentInk} size={21} />
+            preferManual
+              ? <Camera color={palette.accentInk} size={21} />
+              : <ScanLine color={palette.accentInk} size={21} />
           )}
           <Text style={styles.smartScanButtonText}>
-            {isLaunchingSmart ? t('scan.opening') : t('scan.startSmart')}
+            {isLaunchingSmart ? t('scan.opening') : t(preferManual ? 'scan.manualCamera' : 'scan.startSmart')}
           </Text>
         </Pressable>
         <View style={styles.secondaryActions}>
-          <Pressable
-            disabled={isLaunchingSmart || isSaving || !!switchingProfileId}
-            onPress={openManualCamera}
-            style={styles.secondaryAction}>
-            <Camera color={palette.ink} size={19} />
-            <Text style={styles.secondaryActionText}>{t('scan.manualCamera')}</Text>
-          </Pressable>
+          {hasGooglePlayServices !== false && (
+            <Pressable
+              disabled={isLaunchingSmart || isSaving || !!switchingProfileId}
+              onPress={preferManual ? startSmartScan : () => openManualCamera()}
+              style={styles.secondaryAction}>
+              {preferManual ? <ScanLine color={palette.ink} size={19} /> : <Camera color={palette.ink} size={19} />}
+              <Text style={styles.secondaryActionText}>{t(preferManual ? 'scan.startSmart' : 'scan.manualCamera')}</Text>
+            </Pressable>
+          )}
           <Pressable
             disabled={isLaunchingSmart || isSaving || !!switchingProfileId}
             onPress={pickFile}
@@ -1449,6 +1665,9 @@ const styles = createThemedStyleSheet({
     borderRadius: radii.lg,
     backgroundColor: palette.accentInk,
   },
+  manualPreviewStage: {
+    minHeight: 100,
+  },
   previewImage: {
     width: '100%',
     height: '100%',
@@ -1582,7 +1801,7 @@ const styles = createThemedStyleSheet({
     color: palette.ink,
     fontFamily: fonts.sans,
     fontSize: 12,
-    fontWeight: '900',
+    fontWeight: '800',
   },
   inlineErrorText: {
     color: palette.ink,
@@ -1598,6 +1817,32 @@ const styles = createThemedStyleSheet({
     alignItems: 'center',
     gap: 10,
     paddingHorizontal: 18,
+  },
+  pageActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginHorizontal: 18,
+    marginTop: 8,
+    justifyContent: 'center',
+  },
+  pageAction: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: palette.paper,
+    borderRadius: radii.md,
+  },
+  addPageButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
+    gap: 8,
+    marginHorizontal: 18,
+    marginTop: 8,
+    backgroundColor: palette.canvas,
+    borderRadius: radii.md,
   },
   rescanButton: {
     height: 56,
