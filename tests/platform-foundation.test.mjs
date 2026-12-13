@@ -179,6 +179,26 @@ test('deferred routes are bounded, expire, deduplicate, and revoke by profile', 
   assert.equal(queue.pending().length, 0);
 });
 
+test('cold scan links wait for local credentials and still require authentication', async () => {
+  assert.match(externalRoutingGatewaySource, /bootstrap: isBootstrapping \|\| restoringCredentials \? 'pending'/);
+  assert.match(appContextSource, /setRestoringCredentials\(true\);\s*setIsBootstrapping\(false\)/);
+  assert.match(appContextSource, /publishCredentials\(cachedCredentials, .*\);\s*setRestoringCredentials\(false\)/);
+
+  for (const authenticated of [true, false]) {
+    const runtime = new ExternalRoutingRuntime();
+    runtime.acceptUrl('folio-paperless://scan');
+    assert.deepEqual(await runtime.drain({ ...READY, bootstrap: 'pending', authenticated: false }), [
+      { kind: 'defer', reason: 'bootstrap' },
+    ]);
+    assert.deepEqual(await runtime.drain({ ...READY, authenticated }), [
+      authenticated
+        ? { kind: 'navigate', target: { pathname: '/scan' } }
+        : { kind: 'fallback', target: { pathname: '/' }, reason: 'authentication-required' },
+    ]);
+    assert.equal(runtime.pending().length, 0);
+  }
+});
+
 test('routing runtime retains cold-start routes through bootstrap and unlock', async () => {
   let now = 100;
   const runtime = new ExternalRoutingRuntime(
