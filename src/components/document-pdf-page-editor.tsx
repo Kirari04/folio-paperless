@@ -73,7 +73,7 @@ type DocumentPdfPageEditorProps = {
   editUnavailableDetail?: string;
   mergeEnabled: boolean;
   onApply: (plan: PdfPageEditorApply) => void;
-  onMerge: (documentIds: number[]) => void;
+  onMerge: (documentIds: number[]) => Promise<boolean>;
   splitEnabled: boolean;
 };
 

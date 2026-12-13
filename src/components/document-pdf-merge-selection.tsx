@@ -25,7 +25,7 @@ type DocumentPdfMergeSelectionProps = {
   currentDocument: DocumentItem;
   documents: readonly DocumentItem[];
   enabled: boolean;
-  onMerge: (documentIds: number[]) => void;
+  onMerge: (documentIds: number[]) => Promise<boolean>;
 };
 
 export function DocumentPdfMergeSelection({
@@ -39,6 +39,7 @@ export function DocumentPdfMergeSelection({
   const { formatDate, formatNumber, t } = useI18n();
   const currentId = currentDocument.remoteId!;
   const [selectedIds, setSelectedIds] = useState<number[]>([currentId]);
+  const [mergeStatus, setMergeStatus] = useState<'idle' | 'pending' | 'accepted' | 'failed'>('idle');
   const [query, setQuery] = useState('');
   const rail = useRef<FlatList<DocumentItem>>(null);
   const authorized = useMemo(() => {
@@ -77,21 +78,25 @@ export function DocumentPdfMergeSelection({
   }, [query]);
   const canSubmitMerge = enabled
     && !busy
+    && mergeStatus !== 'accepted' && mergeStatus !== 'pending'
     && selectedIds.length >= 2
     && selectedIds.every((documentId) => authorized.has(documentId));
   const headers = useMemo(() => paperlessCredentialFileHeaders(credentials), [credentials]);
   const profileKey = credentials.profileId || 'missing-profile';
 
   function toggleDocument(documentId: number) {
-    if (documentId === currentId || !authorized.has(documentId)) return;
+    if (busy || mergeStatus === 'pending' || documentId === currentId || !authorized.has(documentId)) return;
+    setMergeStatus('idle');
     setSelectedIds((current) => current.includes(documentId)
       ? current.filter((id) => id !== documentId)
       : [...current, documentId]);
   }
 
-  function submitMerge() {
+  async function submitMerge() {
     if (!canSubmitMerge) return;
-    onMerge([...selectedIds]);
+    setMergeStatus('pending');
+    const accepted = await onMerge([...selectedIds]);
+    setMergeStatus(accepted ? 'accepted' : 'failed');
   }
 
   return (
@@ -154,7 +159,7 @@ export function DocumentPdfMergeSelection({
             <Pressable
               accessibilityLabel={`${item.title}. ${t('paperless3.pageEditorDocumentId', { id: documentId })}`}
               accessibilityRole="checkbox"
-              accessibilityState={{ checked, disabled: documentId === currentId }}
+              accessibilityState={{ checked, disabled: busy || documentId === currentId }}
               onPress={() => toggleDocument(documentId)}
               style={[styles.document, checked && styles.documentSelected]}>
               <SecureDocumentThumbnail
@@ -186,16 +191,23 @@ export function DocumentPdfMergeSelection({
         showsHorizontalScrollIndicator={false}
       />
 
+      {mergeStatus === 'failed' && (
+        <Text accessibilityLiveRegion="polite" style={styles.empty}>{t('paperless3.actionFailed')}</Text>
+      )}
       <Pressable
         accessibilityRole="button"
         disabled={!canSubmitMerge}
         onPress={submitMerge}
         style={[
           styles.mergeButton,
-          !canSubmitMerge && styles.disabled,
+          !canSubmitMerge && mergeStatus !== 'accepted' && styles.disabled,
         ]}>
-        <FileStack color={palette.accentInk} size={17} />
-        <Text style={styles.mergeButtonText}>{t('paperless3.createMerged')}</Text>
+        {mergeStatus === 'pending' ? <ActivityIndicator color={palette.accentInk} size="small" />
+          : mergeStatus === 'accepted' ? <Check color={palette.accentInk} size={17} />
+          : <FileStack color={palette.accentInk} size={17} />}
+        <Text accessibilityLiveRegion="polite" style={styles.mergeButtonText}>
+          {mergeStatus === 'accepted' ? t('paperless3.serverAccepted') : t('paperless3.createMerged')}
+        </Text>
       </Pressable>
     </View>
   );
@@ -419,6 +431,7 @@ const styles = createThemedStyleSheet({
     paddingHorizontal: 16,
   },
   mergeButtonText: {
+    flexShrink: 1,
     color: palette.accentInk,
     fontFamily: fonts.sans,
     fontSize: 11,
