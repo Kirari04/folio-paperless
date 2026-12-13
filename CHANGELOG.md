@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.4.0](https://github.com/Kirari04/folio-paperless/compare/v0.3.5...v0.4.0) (2026-12-13)
+
+
+### Features
+
+* **auth:** Open a connection link to fill in server details, then review them before saving. ([#50](https://github.com/Kirari04/folio-paperless/issues/50)) ([d53c46f](https://github.com/Kirari04/folio-paperless/commit/d53c46f7d3ad6007c729a03ea20b7682ac93b3d0))
+* **i18n:** Use Folio in French. ([#48](https://github.com/Kirari04/folio-paperless/issues/48)) ([adc3d12](https://github.com/Kirari04/folio-paperless/commit/adc3d122a1f14396e6b4fe265755e4c58d198bb8))
+* **library:** See Paperless thumbnails on document cards, with an illustrated fallback when a preview is unavailable. ([#51](https://github.com/Kirari04/folio-paperless/issues/51)) ([4426110](https://github.com/Kirari04/folio-paperless/commit/4426110ba41b633a30f59476c81e819d3e81d331))
+* **pdf:** Search for documents to merge and see the closest matches first. ([#54](https://github.com/Kirari04/folio-paperless/issues/54)) ([dc4a4d4](https://github.com/Kirari04/folio-paperless/commit/dc4a4d4bc279b3611a5e302091016d3daadd4b14))
+* **scan:** Choose whether the scanner opens automatically when you tap Scan. ([#53](https://github.com/Kirari04/folio-paperless/issues/53)) ([fc6e325](https://github.com/Kirari04/folio-paperless/commit/fc6e3252d86c3e756c85eeb9e328c87a59802333))
+* **scanner:** Scan up to 20 pages offline on Android with the manual camera. Adjust corners, rotate, retake, and reorder pages before saving one PDF. ([#62](https://github.com/Kirari04/folio-paperless/issues/62)) ([1369a62](https://github.com/Kirari04/folio-paperless/commit/1369a62c908beeb732298e880ea8e81cdf3c59b3))
+* **upload:** Reuse tags, correspondent, and document type from the previous upload when scanning a batch. ([#52](https://github.com/Kirari04/folio-paperless/issues/52)) ([514fed9](https://github.com/Kirari04/folio-paperless/commit/514fed91cb18245bf5d17bab9de2df9ccafa76ea))
+
+
+### Bug Fixes
+
+* **auth:** Avoid unnecessary session refreshes when the same credentials are supplied again. ([#58](https://github.com/Kirari04/folio-paperless/issues/58)) ([ca94bb3](https://github.com/Kirari04/folio-paperless/commit/ca94bb3d7155c16420918560ec91d084aefeaa3c))
+* **inbox:** Recognize inbox tags by their Paperless setting, regardless of the tag name. ([#59](https://github.com/Kirari04/folio-paperless/issues/59)) ([ea6af06](https://github.com/Kirari04/folio-paperless/commit/ea6af06dd8298c4e53059432595d8d283cb9685d))
+* **pdf:** Avoid rendering the same page thumbnail repeatedly in the PDF editor. ([#55](https://github.com/Kirari04/folio-paperless/issues/55)) ([04f66ba](https://github.com/Kirari04/folio-paperless/commit/04f66ba4e55950d9b99f9d977a0c3fe0b687db64))
+* **search:** Show authentication and API version errors instead of displaying stale search results. ([#47](https://github.com/Kirari04/folio-paperless/issues/47)) ([e70a9e6](https://github.com/Kirari04/folio-paperless/commit/e70a9e6432bdfeb7415ecb51c2e27171bbdcb641))
+* **ui:** Keep text fields above the keyboard in document tools and file actions. ([#57](https://github.com/Kirari04/folio-paperless/issues/57)) ([3b13305](https://github.com/Kirari04/folio-paperless/commit/3b1330569ddfe92c2a9c283c90a488accc0534ca))
+* **workspace:** Keep document tools open when returning to Folio from the background. ([#56](https://github.com/Kirari04/folio-paperless/issues/56)) ([da7017f](https://github.com/Kirari04/folio-paperless/commit/da7017fbbd5220cef886e071bcafec51b8dd1922))
+
 ## [0.3.5](https://github.com/Kirari04/folio-paperless/compare/v0.3.4...v0.3.5) (2026-08-13)
 
 
