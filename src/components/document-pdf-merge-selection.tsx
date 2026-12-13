@@ -1,12 +1,12 @@
-import { Check, FileStack } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Text, View } from 'react-native';
+import { Check, FileStack, Search, X } from 'lucide-react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, FlatList, Text, TextInput, View } from 'react-native';
 
 import { MotionPressable as Pressable } from '@/components/motion';
 import { SecureDocumentThumbnail } from '@/components/secure-document-thumbnail';
 import { createThemedStyleSheet, fonts, palette, radii } from '@/constants/theme';
 import { useI18n } from '@/i18n';
-import { isChangeAuthorizedPdfMergeDocument } from '@/lib/paperless-advanced';
+import { isChangeAuthorizedPdfMergeDocument, rankPdfMergeCandidates } from '@/lib/paperless-advanced';
 import type { DocumentItem, PaperlessCredentials } from '@/types/document';
 
 type DocumentPdfMergeSelectionProps = {
@@ -15,7 +15,7 @@ type DocumentPdfMergeSelectionProps = {
   currentDocument: DocumentItem;
   documents: readonly DocumentItem[];
   enabled: boolean;
-  onMerge: (documentIds: number[]) => void;
+  onMerge: (documentIds: number[]) => Promise<boolean>;
 };
 
 export function DocumentPdfMergeSelection({
@@ -26,44 +26,65 @@ export function DocumentPdfMergeSelection({
   enabled,
   onMerge,
 }: DocumentPdfMergeSelectionProps) {
-  const { formatNumber, t } = useI18n();
+  const { formatDate, formatNumber, t } = useI18n();
   const currentId = currentDocument.remoteId!;
   const [selectedIds, setSelectedIds] = useState<number[]>([currentId]);
-  const candidates = useMemo(() => {
+  const [mergeStatus, setMergeStatus] = useState<'idle' | 'pending' | 'accepted' | 'failed'>('idle');
+  const [query, setQuery] = useState('');
+  const rail = useRef<FlatList<DocumentItem>>(null);
+  const authorized = useMemo(() => {
     const byId = new Map<number, DocumentItem>();
     for (const document of documents) {
       if (isChangeAuthorizedPdfMergeDocument(document)) byId.set(document.remoteId!, document);
     }
     if (isChangeAuthorizedPdfMergeDocument(currentDocument)) byId.set(currentId, currentDocument);
-    return [...byId.values()].sort((left, right) => {
-      if (left.remoteId === currentId) return -1;
-      if (right.remoteId === currentId) return 1;
-      return left.title.localeCompare(right.title);
-    });
+    else byId.delete(currentId);
+    return byId;
   }, [currentDocument, currentId, documents]);
+  const ranked = useMemo(
+    () => rankPdfMergeCandidates(currentDocument, [...authorized.values()], query),
+    [authorized, currentDocument, query],
+  );
+  // The current document stays first, and anything already picked stays visible even when the
+  // search no longer matches it, so the chosen order can always be reviewed and undone.
+  const candidates = useMemo(() => {
+    const ordered = new Map<number, DocumentItem>();
+    const current = authorized.get(currentId);
+    if (current) ordered.set(currentId, current);
+    for (const id of selectedIds) {
+      const document = authorized.get(id);
+      if (document) ordered.set(id, document);
+    }
+    for (const document of ranked) ordered.set(document.remoteId!, document);
+    return [...ordered.values()];
+  }, [authorized, currentId, ranked, selectedIds]);
   const selected = selectedIds.flatMap((id) => {
-    const document = candidates.find((candidate) => candidate.remoteId === id);
+    const document = authorized.get(id);
     return document ? [document] : [];
   });
-  const candidateIds = useMemo(
-    () => new Set(candidates.map((candidate) => candidate.remoteId!)),
-    [candidates],
-  );
+  // A narrowed search can otherwise leave the rail scrolled past its first match.
+  useEffect(() => {
+    rail.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [query]);
   const canSubmitMerge = enabled
     && !busy
+    && mergeStatus !== 'accepted' && mergeStatus !== 'pending'
     && selectedIds.length >= 2
-    && selectedIds.every((documentId) => candidateIds.has(documentId));
+    && selectedIds.every((documentId) => authorized.has(documentId));
 
   function toggleDocument(documentId: number) {
-    if (documentId === currentId || !candidateIds.has(documentId)) return;
+    if (busy || mergeStatus === 'pending' || documentId === currentId || !authorized.has(documentId)) return;
+    setMergeStatus('idle');
     setSelectedIds((current) => current.includes(documentId)
       ? current.filter((id) => id !== documentId)
       : [...current, documentId]);
   }
 
-  function submitMerge() {
+  async function submitMerge() {
     if (!canSubmitMerge) return;
-    onMerge([...selectedIds]);
+    setMergeStatus('pending');
+    const accepted = await onMerge([...selectedIds]);
+    setMergeStatus(accepted ? 'accepted' : 'failed');
   }
 
   return (
@@ -82,11 +103,42 @@ export function DocumentPdfMergeSelection({
         })}
       </Text>
 
+      <View style={styles.search}>
+        <Search color={palette.muted} size={18} />
+        <TextInput
+          accessibilityLabel={t('paperless3.pageEditorMergeSearchLabel')}
+          autoCapitalize="none"
+          autoCorrect={false}
+          onChangeText={setQuery}
+          placeholder={t('paperless3.pageEditorMergeSearchPlaceholder')}
+          placeholderTextColor={palette.faint}
+          returnKeyType="search"
+          style={styles.searchInput}
+          value={query}
+        />
+        {!!query && (
+          <Pressable accessibilityLabel={t('choice.clearSearch')} haptic="light" onPress={() => setQuery('')} style={styles.clearSearch}>
+            <X color={palette.muted} size={16} />
+          </Pressable>
+        )}
+      </View>
+
+      {ranked.length === 0 && (
+        <Text style={styles.empty}>
+          {query.trim() ? t('paperless3.pageEditorMergeNoMatches') : t('paperless3.pageEditorMergeNoCandidates')}
+        </Text>
+      )}
+
       <FlatList
+        ref={rail}
+        initialNumToRender={4}
+        maxToRenderPerBatch={4}
+        windowSize={3}
         contentContainerStyle={styles.rail}
         data={candidates}
         horizontal
         keyExtractor={(item) => String(item.remoteId)}
+        keyboardShouldPersistTaps="handled"
         renderItem={({ item }) => {
           const documentId = item.remoteId!;
           const order = selectedIds.indexOf(documentId);
@@ -95,7 +147,7 @@ export function DocumentPdfMergeSelection({
             <Pressable
               accessibilityLabel={`${item.title}. ${t('paperless3.pageEditorDocumentId', { id: documentId })}`}
               accessibilityRole="checkbox"
-              accessibilityState={{ checked, disabled: documentId === currentId }}
+              accessibilityState={{ checked, disabled: busy || documentId === currentId }}
               onPress={() => toggleDocument(documentId)}
               style={[styles.document, checked && styles.documentSelected]}>
               <SecureDocumentThumbnail
@@ -119,10 +171,12 @@ export function DocumentPdfMergeSelection({
                 </View>
               )}
               <Text numberOfLines={2} style={styles.documentTitle}>{item.title}</Text>
-              <Text style={styles.documentMeta}>
+              <Text numberOfLines={1} style={styles.documentMeta}>
                 {documentId === currentId
                   ? t('paperless3.pageEditorCurrentDocument')
-                  : t('paperless3.pageEditorDocumentId', { id: documentId })}
+                  : [item.correspondent, item.created ? formatDate(item.created, { year: 'numeric', month: 'short' }) : '']
+                    .filter(Boolean)
+                    .join(' · ') || t('paperless3.pageEditorDocumentId', { id: documentId })}
               </Text>
             </Pressable>
           );
@@ -130,16 +184,23 @@ export function DocumentPdfMergeSelection({
         showsHorizontalScrollIndicator={false}
       />
 
+      {mergeStatus === 'failed' && (
+        <Text accessibilityLiveRegion="polite" style={styles.empty}>{t('paperless3.actionFailed')}</Text>
+      )}
       <Pressable
         accessibilityRole="button"
         disabled={!canSubmitMerge}
         onPress={submitMerge}
         style={[
           styles.mergeButton,
-          !canSubmitMerge && styles.disabled,
+          !canSubmitMerge && mergeStatus !== 'accepted' && styles.disabled,
         ]}>
-        <FileStack color={palette.accentInk} size={17} />
-        <Text style={styles.mergeButtonText}>{t('paperless3.createMerged')}</Text>
+        {mergeStatus === 'pending' ? <ActivityIndicator color={palette.accentInk} size="small" />
+          : mergeStatus === 'accepted' ? <Check color={palette.accentInk} size={17} />
+          : <FileStack color={palette.accentInk} size={17} />}
+        <Text accessibilityLiveRegion="polite" style={styles.mergeButtonText}>
+          {mergeStatus === 'accepted' ? t('paperless3.serverAccepted') : t('paperless3.createMerged')}
+        </Text>
       </Pressable>
     </View>
   );
@@ -177,6 +238,41 @@ const styles = createThemedStyleSheet({
     fontSize: 11,
     fontWeight: '800',
     marginTop: 14,
+  },
+  search: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 12,
+    paddingLeft: 14,
+    paddingRight: 7,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: palette.line,
+    borderRadius: radii.md,
+    backgroundColor: palette.paper,
+  },
+  searchInput: {
+    flex: 1,
+    minHeight: 38,
+    color: palette.ink,
+    fontFamily: fonts.sans,
+    fontSize: 15,
+  },
+  clearSearch: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 18,
+  },
+  empty: {
+    color: palette.muted,
+    fontFamily: fonts.sans,
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 12,
   },
   rail: { gap: 10, paddingVertical: 12, paddingRight: 20 },
   document: {
@@ -242,6 +338,7 @@ const styles = createThemedStyleSheet({
     paddingHorizontal: 16,
   },
   mergeButtonText: {
+    flexShrink: 1,
     color: palette.accentInk,
     fontFamily: fonts.sans,
     fontSize: 11,
