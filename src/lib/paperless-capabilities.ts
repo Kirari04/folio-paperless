@@ -1,3 +1,4 @@
+import { translateRuntime } from '../i18n/runtime.ts';
 import type {
   PaperlessCapabilities,
   PaperlessCapabilityCacheEntry,
@@ -367,6 +368,10 @@ export async function discoverPaperlessCapabilities(
   const uiResponse = await client.raw<unknown>('/api/ui_settings/', {
     signal: options.signal,
   });
+  // An unavailable server is not a successful discovery with no permissions.
+  if (schemaResponse.status >= 500 && uiResponse.status >= 500) {
+    throw new Error(translateRuntime('runtimeError.capabilityDiscovery'));
+  }
   const uiSettings =
     uiResponse.status >= 200 && uiResponse.status < 300 ? uiResponse.data : null;
   const permissions = buildPaperlessPermissionMatrix(uiSettings);
