@@ -137,6 +137,8 @@ export type PersistentTaskResult = {
 };
 
 export type PersistentMetadataOption = {
+  /** Local display hint for tags, never part of the remote edit. */
+  isInboxTag?: boolean;
   remoteId: number;
   name: string;
 };

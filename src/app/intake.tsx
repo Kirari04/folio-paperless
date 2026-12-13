@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, Copy, Info, Pencil, Plus, RotateCcw, Save, Trash2 } from 'lucide-react-native';
+import { Check, ChevronLeft, Copy, Pencil, Plus, RotateCcw, Save, Trash2 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -14,12 +14,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MotionPressable as Pressable, hapticFeedback } from '@/components/motion';
 import { IntakeRejectionList } from '@/components/intake-rejection-list';
 import { createThemedStyleSheet, fonts, palette, radii, shadows } from '@/constants/theme';
-import { useApp } from '@/context/app-context';
+import { appSessionStartedAt, useApp } from '@/context/app-context';
 import { useI18n, type TranslationKey } from '@/i18n';
 import { presentRuntimeError } from '@/i18n/error-presentation';
 import { sanitizeIntakeFilename } from '@/lib/intake';
 import { intakePermissionState } from '@/lib/intake-permissions';
-import { clearUploadBatchPrefillFields } from '@/lib/upload-batch-prefill';
 import {
   applyUploadPreset,
   lastUsedCreatedDateForPreset,
@@ -28,6 +27,12 @@ import {
   uploadMetadataFieldProvenance,
   validateUploadMetadata,
 } from '@/lib/upload-metadata';
+import {
+  availableUploadDetails,
+  previousUploadDetails,
+  undoUploadDetails,
+  type UploadBatchPrefill,
+} from '@/lib/upload-batch-prefill';
 import { useLocalSearchParams, useRouter } from '@/lib/router';
 import type { PaperlessOption } from '@/types/document';
 import {
@@ -203,9 +208,7 @@ export default function IntakeScreen() {
     creationCapabilities,
     intakeRejectionBatches,
     tasks,
-    uploadBatchPrefills,
     uploadPresets,
-    clearUploadBatchPrefill,
     createCatalogOption,
     updateUploadTask,
     submitUploadTasks,
@@ -241,25 +244,6 @@ export default function IntakeScreen() {
   const rejectionBatch = useMemo(() => intakeRejectionBatches.find((notice) => (
     notice.batchId === batchId && notice.profileId === activeProfile?.id
   )), [activeProfile?.id, batchId, intakeRejectionBatches]);
-
-  // Batch scanning: this sheet may have opened filled in like the previous
-  // upload. It says so, and "Reset" clears exactly the fields it filled in.
-  const batchPrefill = batchId ? uploadBatchPrefills[batchId] : undefined;
-
-  function resetBatchPrefill() {
-    if (!batchPrefill) return;
-    setDrafts((current) => {
-      const next = { ...current };
-      batch.forEach((task) => {
-        const existing = next[task.id] ?? task.metadata;
-        if (existing) next[task.id] = clearUploadBatchPrefillFields(existing, batchPrefill.fields);
-      });
-      return next;
-    });
-    clearUploadBatchPrefill(batchPrefill.batchId);
-    setError(null);
-    void hapticFeedback('selection');
-  }
 
   function chooseOtherFiles() {
     if (rejectionBatch) dismissIntakeRejectionBatch(rejectionBatch.batchId);
@@ -303,6 +287,23 @@ export default function IntakeScreen() {
 
   const selected = batch.find((task) => task.id === selectedId) ?? batch[0];
   const draft = selected ? drafts[selected.id] ?? selected.metadata : undefined;
+  const [appliedDetails, setAppliedDetails] = useState<Record<string, UploadBatchPrefill>>({});
+  const [expiredAt, setExpiredAt] = useState(0);
+  const previous = useMemo(() => activeProfile && previousUploadDetails(
+    tasks, activeProfile.id, appSessionStartedAt,
+  ), [activeProfile, tasks]);
+  const expiresAt = previous?.expiresAt;
+  useEffect(() => {
+    if (!expiresAt) return;
+    const timer = setTimeout(() => setExpiredAt(expiresAt), Math.max(0, expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [expiresAt]);
+  const applied = selected && appliedDetails[selected.id];
+  const offered = previous && previous.expiresAt > expiredAt && draft
+    ? availableUploadDetails(previous.metadata, draft, catalog)
+    : {};
+  const detailFields = Object.keys(applied ?? offered) as (keyof UploadBatchPrefill)[];
+
   const activeUploadPresets = useMemo(
     () => uploadPresets.filter((preset) => preset.profileId === activeProfile?.id),
     [activeProfile?.id, uploadPresets],
@@ -608,26 +609,6 @@ export default function IntakeScreen() {
             onDismiss={() => dismissIntakeRejectionBatch(rejectionBatch.batchId)}
           />
         )}
-        {!!batchPrefill && (
-          <View style={styles.prefillBanner} accessibilityRole="summary">
-            <View style={styles.prefillIcon}>
-              <Info color={palette.limeDark} size={16} />
-            </View>
-            <Text style={styles.prefillCopy}>
-              {batchPrefill.origin === 'previous-upload' || !batchPrefill.label
-                ? t('intake.prefillPrevious')
-                : t('intake.prefillFromLabel', { source: batchPrefill.label })}
-            </Text>
-            <Pressable
-              accessibilityLabel={t('intake.prefillResetAccessibility')}
-              accessibilityRole="button"
-              onPress={resetBatchPrefill}
-              style={styles.prefillResetButton}>
-              <RotateCcw color={palette.ink} size={15} />
-              <Text style={styles.prefillResetText}>{t('intake.prefillReset')}</Text>
-            </Pressable>
-          </View>
-        )}
         {batch.length > 1 && (
           <>
             <Text style={styles.sectionTitle}>
@@ -656,6 +637,39 @@ export default function IntakeScreen() {
             </Pressable>
             <Text style={styles.help}>{t('intake.perFileCopy')}</Text>
           </>
+        )}
+
+        {uploadAllowed && selected.stage === 'preparing' && selected.profileId === activeProfile?.id && detailFields.length > 0 && (
+          <View style={styles.previousDetails}>
+            <View style={styles.headerCopy}>
+              <Text style={styles.sectionTitle}>{t(applied ? 'intake.detailsApplied' : 'intake.previousDetails')}</Text>
+              <Text style={styles.help}>
+                {formatList(detailFields.map(field => t(uploadFieldLabelKeys[field])))}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              style={styles.detailsAction}
+              onPress={() => {
+                if (applied) {
+                  updateSelected(undoUploadDetails(draft, applied));
+                  setAppliedDetails(current => {
+                    const next = { ...current };
+                    delete next[selected.id];
+                    return next;
+                  });
+                } else {
+                  if (!previous || previous.expiresAt <= Date.now()) return;
+                  updateSelected({ ...draft, ...offered });
+                  setAppliedDetails(current => ({ ...current, [selected.id]: offered }));
+                }
+                void hapticFeedback('selection');
+              }}>
+              {applied ? <RotateCcw color={palette.ink} size={16} /> : <Copy color={palette.ink} size={16} />}
+              <Text style={styles.secondaryText}>{t(applied ? 'intake.undoDetails' : 'intake.useDetails')}</Text>
+            </Pressable>
+          </View>
         )}
 
         {!!activeUploadPresets.length && (
@@ -1117,17 +1131,12 @@ const styles = createThemedStyleSheet({
   clearText: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, fontWeight: '800' },
   permissionWarning: { color: palette.danger, fontFamily: fonts.sans, fontSize: 11, lineHeight: 16, fontWeight: '800' },
   disabled: { opacity: 0.45 },
+  previousDetails: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: radii.md, backgroundColor: palette.limeSurface },
+  detailsAction: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: radii.pill, backgroundColor: palette.paper },
   secondaryButton: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: radii.md, backgroundColor: palette.paper },
   secondaryText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '900' },
   primaryButton: { minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: radii.md, backgroundColor: palette.lime },
   primaryText: { color: palette.accentInk, fontFamily: fonts.sans, fontSize: 14, fontWeight: '900' },
-  // Same visual language as the app's other callouts: a tinted surface with an info glyph, so the
-  // prefill is noticed at a glance without competing with the primary action.
-  prefillBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderRadius: radii.md, backgroundColor: palette.limeSurface, borderWidth: 1, borderColor: palette.line },
-  prefillIcon: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.paperStrong },
-  prefillCopy: { flex: 1, color: palette.ink, fontFamily: fonts.sans, fontSize: 12, lineHeight: 17 },
-  prefillResetButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, borderRadius: radii.pill, backgroundColor: palette.paperStrong },
-  prefillResetText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 12, fontWeight: '800' },
   help: { color: palette.muted, fontFamily: fonts.sans, fontSize: 12, lineHeight: 17 },
   error: { color: palette.danger, fontFamily: fonts.sans, fontSize: 13, fontWeight: '800', lineHeight: 19 },
   footerHelp: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, textAlign: 'center' },

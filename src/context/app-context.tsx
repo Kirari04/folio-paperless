@@ -22,6 +22,7 @@ import {
   requireBiometricSupport,
   setRuntimeNotificationPreferences,
 } from '@/lib/device-features';
+import { credentialsForPublication, sameCredentialContext } from '@/lib/credential-context';
 import { savePaperlessDocument, sharePaperlessDocument } from '@/lib/document-files';
 import { submitPersistentBulkTask } from '@/lib/bulk-document-controller';
 import {
@@ -81,14 +82,6 @@ import {
   StagedFileCleanupError,
 } from '@/lib/task-staging-cleanup';
 import {
-  MAX_TRACKED_UPLOAD_BATCH_PREFILLS,
-  UploadBatchPrefillMemory,
-  libraryFilterUploadBatchPrefill,
-  uploadBatchPrefillFields,
-  type AppliedUploadBatchPrefill,
-  type UploadBatchPrefill,
-} from '@/lib/upload-batch-prefill';
-import {
   applyUploadMetadata,
   applyUploadPreset,
   assertUploadMetadataReferencesCurrent,
@@ -144,6 +137,10 @@ import {
   savedViewToLibraryState,
   sortLibraryDocuments,
 } from '@/lib/library-filters';
+import {
+  canServeCachedLibraryResults,
+  type LibraryResultSource,
+} from '@/lib/library-search-policy';
 import {
   createSavedViewSnapshot,
   filterSavedViewSnapshot,
@@ -221,6 +218,7 @@ import { overlayPendingMetadataUpdates } from '@/lib/metadata-update';
 import { OfflineSyncCoordinator, type SyncTrigger } from '@/lib/offline-sync';
 import { drainOfflineDownloads } from '@/lib/offline-download-worker';
 import { dispatchTaskNotification } from '@/lib/task-notification-outbox';
+import { inboxStatusFromTags, isInboxTagOption } from '@/lib/inbox-tag';
 
 const PREFERENCES_KEY = 'folio.preferences';
 const platformStore = createPlatformStringStore();
@@ -276,8 +274,11 @@ const profileDataRemovalTransaction: ProfileDataRemovalTransaction = {
   },
 };
 const metadataUpdateController = new MetadataUpdateController(folioRepository);
+export const appSessionStartedAt = Date.now();
+
 const defaultPreferences: AppPreferences = {
   biometricLock: false,
+  realThumbnails: true,
   processingNotifications: false,
   notificationPrivacy: 'redacted',
   osSearchEnabled: false,
@@ -304,9 +305,7 @@ type ImportFile = {
 
 type ImportDocumentOptions = {
   onProgress?: (progress: number) => void;
-  /** Partial so a batch prefill can fill some fields and leave the rest to
-   * the source-default preset and to the staging step. */
-  metadata?: Partial<UploadMetadataDraft>;
+  metadata?: UploadMetadataDraft;
   presetId?: string;
   source?: IntakeSource;
   deferSubmission?: boolean;
@@ -355,9 +354,6 @@ type AppContextValue = {
   tasks: PersistentTask[];
   intakeRejectionBatches: IntakeRejectionBatchNotice[];
   uploadPresets: UploadPreset[];
-  /** What a staged batch was prefilled with, by batch ID, so the upload sheet
-   * can say where the values came from and clear exactly those fields. */
-  uploadBatchPrefills: Record<string, AppliedUploadBatchPrefill>;
   offlineUsage: OfflineCacheUsage | null;
   resolveDocumentId: (id: string) => string;
   preferences: AppPreferences;
@@ -405,11 +401,6 @@ type AppContextValue = {
   importDocument: (file: ImportFile, options?: ImportDocumentOptions) => Promise<void>;
   importDocuments: (files: ImportFile[], options?: ImportDocumentOptions) => Promise<AppIntakeBatchResult>;
   prepareDocuments: (files: ImportFile[], source?: IntakeSource) => Promise<AppIntakeBatchResult>;
-  clearUploadBatchPrefill: (batchId: string) => void;
-  prefillUploadBatchFromTags: (tags: PaperlessOption[], label?: string) => void;
-  reportLibraryTagFilter: (
-    selection: { tagIds: readonly string[]; label?: string } | null,
-  ) => void;
   dismissIntakeRejectionBatch: (batchId: string) => void;
   updateUploadTask: (taskId: string, metadata: UploadMetadataDraft, presetId?: string) => Promise<void>;
   submitUploadTasks: (taskIds: string[]) => Promise<void>;
@@ -461,6 +452,7 @@ type AppContextValue = {
   searchLibrary: (request: PaperlessLibraryRequest) => Promise<{
     documents: DocumentItem[];
     totalDocuments: number;
+    source: LibraryResultSource;
   }>;
   loadTrash: () => Promise<PaperlessTrashWorkspace>;
   restoreTrash: (ids: string[]) => Promise<void>;
@@ -646,27 +638,11 @@ function profileDisplayName(serverUrl: string) {
   }
 }
 
-function normalizedCredentialHeaders(headers?: Record<string, string>) {
-  return Object.entries(headers ?? {})
-    .map(([name, value]) => [name.toLowerCase(), value] as const)
-    .sort(([left], [right]) => left.localeCompare(right));
-}
-
 function credentialContextsMatch(
   left: PaperlessCredentials,
   right: PaperlessCredentials,
 ) {
-  try {
-    return left.profileId === right.profileId
-      && normalizeServerUrl(left.serverUrl) === normalizeServerUrl(right.serverUrl)
-      && left.token === right.token
-      && left.clientIdentityRef === right.clientIdentityRef
-      && (left.authorizationScheme ?? 'Token') === (right.authorizationScheme ?? 'Token')
-      && JSON.stringify(normalizedCredentialHeaders(left.customHeaders))
-        === JSON.stringify(normalizedCredentialHeaders(right.customHeaders));
-  } catch {
-    return false;
-  }
+  return sameCredentialContext(left, right);
 }
 
 async function credentialsForProfile(
@@ -797,11 +773,7 @@ function applyDocumentChanges(document: DocumentItem, changes: DocumentChanges):
         ? document.archiveSerialNumber
         : changes.archiveSerialNumber,
     customFields: changes.customFields ?? document.customFields,
-    status: tags
-      ? tags.some((tag) => tag.name.toLocaleLowerCase() === 'inbox')
-        ? 'inbox'
-        : 'archived'
-      : document.status,
+    status: tags ? inboxStatusFromTags(tags) : document.status,
   };
 }
 
@@ -1029,12 +1001,6 @@ export function AppProvider({ children }: PropsWithChildren) {
   const [intakeRejectionBatches, setIntakeRejectionBatches] =
     useState<IntakeRejectionBatchNotice[]>([]);
   const [uploadPresets, setUploadPresets] = useState<UploadPreset[]>([]);
-  const [uploadBatchPrefills, setUploadBatchPrefills] =
-    useState<Record<string, AppliedUploadBatchPrefill>>({});
-  // Batch scanning memory. It is deliberately not persisted: a restart or an
-  // hour without an upload ends the lot it describes.
-  const uploadBatchPrefillMemory = useRef(new UploadBatchPrefillMemory());
-  const libraryTagFilter = useRef<{ tagIds: readonly string[]; label?: string } | null>(null);
   const [offlineUsage, setOfflineUsage] = useState<OfflineCacheUsage | null>(null);
   const [documentIdAliases, setDocumentIdAliases] = useState<Record<string, string>>({});
   const [preferences, setPreferences] = useState(defaultPreferences);
@@ -1070,11 +1036,15 @@ export function AppProvider({ children }: PropsWithChildren) {
     nextCredentials: PaperlessCredentials | null,
     options: { networkReady?: boolean } = {},
   ) => {
-    foregroundCredentialBinding.current = nextCredentials
-      ? { generation: profileGeneration.current, credentials: nextCredentials }
+    const published = credentialsForPublication(
+      foregroundCredentialBinding.current?.credentials ?? null,
+      nextCredentials,
+    );
+    foregroundCredentialBinding.current = published
+      ? { generation: profileGeneration.current, credentials: published }
       : null;
-    setNetworkCredentialsReady(!!nextCredentials && options.networkReady !== false);
-    setCredentials(nextCredentials);
+    setNetworkCredentialsReady(!!published && options.networkReady !== false);
+    setCredentials(published);
   }, []);
 
   const refreshProfileOwnership = useCallback(async () => {
@@ -1770,9 +1740,14 @@ export function AppProvider({ children }: PropsWithChildren) {
       try {
         const savedPreferences = await loadStoredValue<AppPreferences>(PREFERENCES_KEY);
         if (!active) return;
-        const restoredPreferences = savedPreferences
+        const merged = savedPreferences
           ? { ...defaultPreferences, ...savedPreferences }
           : defaultPreferences;
+        // A blob written before a preference existed, or one whose file was
+        // tampered with, must not hand a non-boolean to the card renderer.
+        const restoredPreferences: AppPreferences = typeof merged.realThumbnails === 'boolean'
+          ? merged
+          : { ...merged, realThumbnails: defaultPreferences.realThumbnails };
         setRuntimeNotificationPreferences(
           restoredPreferences.processingNotifications,
           restoredPreferences.notificationPrivacy,
@@ -2733,8 +2708,9 @@ export function AppProvider({ children }: PropsWithChildren) {
       const document = documents.find((item) => item.id === id);
       if (!document) return;
       assertDocumentReady(document);
+      // Remove the server's inbox tags, whatever they are named.
       const remainingTags = catalog.tags.filter(
-        (tag) => document.tagIds.includes(tag.id) && tag.name.toLocaleLowerCase() !== 'inbox',
+        (tag) => document.tagIds.includes(tag.id) && !isInboxTagOption(tag),
       );
       await updateDocument(id, { tags: remainingTags });
       if (activeProfileIdRef.current !== operationProfileId) return;
@@ -2968,9 +2944,17 @@ export function AppProvider({ children }: PropsWithChildren) {
               ),
             ).catch(() => undefined);
           }
-          return { documents: result.documents, totalDocuments: result.totalDocuments };
-        } catch {
+          return {
+            documents: result.documents,
+            totalDocuments: result.totalDocuments,
+            source: 'server' as const,
+          };
+        } catch (error) {
           // Continue with cached metadata for transient network/server errors.
+          // Anything else — a rejected token, a removed permission, a refused
+          // API version — has to reject so the library screen shows the error
+          // instead of serving stale documents as filtered results.
+          if (!canServeCachedLibraryResults(error)) throw error;
         }
       }
 
@@ -2984,7 +2968,7 @@ export function AppProvider({ children }: PropsWithChildren) {
           );
           if (snapshot) {
             const filtered = filterSavedViewSnapshot(snapshot, request);
-            return { documents: filtered, totalDocuments: filtered.length };
+            return { documents: filtered, totalDocuments: filtered.length, source: 'cache' as const };
           }
         }
         throw new Error(translateRuntime('appError.savedViewLiveRules'));
@@ -3007,7 +2991,7 @@ export function AppProvider({ children }: PropsWithChildren) {
           .toLocaleLowerCase()
           .includes(normalizedQuery);
       });
-      return { documents: filtered, totalDocuments: filtered.length };
+      return { documents: filtered, totalDocuments: filtered.length, source: 'cache' as const };
     },
     [catalog, credentials, documents, online],
   );
@@ -3281,7 +3265,7 @@ export function AppProvider({ children }: PropsWithChildren) {
           metadata: options.metadata
             ? applyUploadMetadata(presetMetadata, {
                 ...options.metadata,
-                title: options.metadata.title?.state === 'unset'
+                title: options.metadata.title.state === 'unset'
                   ? presetMetadata.title
                   : options.metadata.title,
               })
@@ -3371,101 +3355,20 @@ export function AppProvider({ children }: PropsWithChildren) {
     [importDocuments],
   );
 
-  /**
-   * The prefill a new batch opens with: the remembered previous upload of this
-   * profile, or, when there is none, the tags of the library filter or saved
-   * view in view. A filter may mix correspondents and document types, so only
-   * its tags are borrowed.
-   */
-  const resolveUploadBatchPrefill = useCallback((profileId: string): UploadBatchPrefill | null => {
-    const remembered = uploadBatchPrefillMemory.current.read(profileId);
-    if (remembered) return remembered;
-    const filter = libraryTagFilter.current;
-    if (!filter) return null;
-    const fallback = libraryFilterUploadBatchPrefill(filter.tagIds, catalog.tags, filter.label);
-    if (!fallback) return null;
-    return {
-      profileId,
-      origin: 'library-filter',
-      ...(fallback.label ? { label: fallback.label } : {}),
-      metadata: fallback.metadata,
-      recordedAt: Date.now(),
-    };
-  }, [catalog.tags]);
-
   const prepareDocuments = useCallback(
     async (files: ImportFile[], source: IntakeSource = 'picker') => {
       const profileId = credentials?.profileId ?? activeProfileIdRef.current;
       const preset = profileId
         ? defaultPresetForSource(uploadPresets, profileId, source)
         : undefined;
-      // Batch scanning: ten annexes of one folder share their destination, so
-      // the sheet opens filled in like the previous upload. The title is never
-      // part of a prefill, and the sheet says where the values came from.
-      const prefill = profileId ? resolveUploadBatchPrefill(profileId) : null;
-      const result = await importDocuments(files, {
+      return importDocuments(files, {
         source,
         deferSubmission: true,
         presetId: preset?.id,
-        ...(prefill ? { metadata: prefill.metadata } : {}),
       });
-      const fields = prefill ? uploadBatchPrefillFields(prefill.metadata) : [];
-      if (prefill && fields.length && result.batchId && result.accepted.length) {
-        const applied: AppliedUploadBatchPrefill = {
-          batchId: result.batchId,
-          origin: prefill.origin,
-          ...(prefill.label ? { label: prefill.label } : {}),
-          fields,
-        };
-        setUploadBatchPrefills((current) => {
-          const next = { ...current, [applied.batchId]: applied };
-          const batchIds = Object.keys(next);
-          return batchIds.length <= MAX_TRACKED_UPLOAD_BATCH_PREFILLS
-            ? next
-            : Object.fromEntries(batchIds
-              .slice(batchIds.length - MAX_TRACKED_UPLOAD_BATCH_PREFILLS)
-              .map((batchId) => [batchId, next[batchId]]));
-        });
-      }
-      return result;
     },
-    [credentials?.profileId, importDocuments, resolveUploadBatchPrefill, uploadPresets],
+    [credentials?.profileId, importDocuments, uploadPresets],
   );
-
-  /** "Reset" in the upload sheet: this batch stops reporting a prefill, and
-   * the profile forgets its remembered upload so the rest of the lot is not
-   * filled in again. */
-  const clearUploadBatchPrefill = useCallback((batchId: string) => {
-    const profileId = activeProfileIdRef.current;
-    if (profileId) uploadBatchPrefillMemory.current.forget(profileId);
-    setUploadBatchPrefills((current) => {
-      if (!current[batchId]) return current;
-      const next = { ...current };
-      delete next[batchId];
-      return next;
-    });
-  }, []);
-
-  /** A `folio-paperless://scan?tags=…` link becomes the prefill of its lot. */
-  const prefillUploadBatchFromTags = useCallback((
-    tags: PaperlessOption[],
-    label?: string,
-  ) => {
-    const profileId = credentials?.profileId ?? activeProfileIdRef.current;
-    if (!profileId) return;
-    uploadBatchPrefillMemory.current.rememberTags(profileId, tags, {
-      origin: 'link',
-      ...(label ? { label } : {}),
-    });
-  }, [credentials?.profileId]);
-
-  /** The library reports the filter in view so a first upload with no previous
-   * one can still open with the tags the person is looking at. */
-  const reportLibraryTagFilter = useCallback((
-    selection: { tagIds: readonly string[]; label?: string } | null,
-  ) => {
-    libraryTagFilter.current = selection?.tagIds.length ? selection : null;
-  }, []);
 
   const updateUploadTask = useCallback(async (
     taskId: string,
@@ -3510,14 +3413,6 @@ export function AppProvider({ children }: PropsWithChildren) {
       await folioRepository.writeTask(next);
       publishTask(next);
       submitted.push(next);
-    }
-    // The lot memory is what the person last SENT, captured the moment they tap
-    // Send. Waiting for Paperless to finish would make the next sheet depend on
-    // a delay the person cannot see: two quick scans would behave differently
-    // from two slow ones. A later failure does not undo the intent either.
-    const lastSubmitted = submitted.at(-1);
-    if (lastSubmitted?.kind === 'upload') {
-      uploadBatchPrefillMemory.current.rememberUpload(profileId, lastSubmitted.metadata);
     }
     if (submitted.length) void runUploadQueue(profileId, credentials);
   }, [catalog, credentials, publishTask, runUploadQueue]);
@@ -4219,10 +4114,6 @@ export function AppProvider({ children }: PropsWithChildren) {
       importDocument,
       importDocuments,
       prepareDocuments,
-      uploadBatchPrefills,
-      clearUploadBatchPrefill,
-      prefillUploadBatchFromTags,
-      reportLibraryTagFilter,
       dismissIntakeRejectionBatch,
       updateUploadTask,
       submitUploadTasks,
@@ -4279,10 +4170,6 @@ export function AppProvider({ children }: PropsWithChildren) {
       importDocument,
       importDocuments,
       prepareDocuments,
-      uploadBatchPrefills,
-      clearUploadBatchPrefill,
-      prefillUploadBatchFromTags,
-      reportLibraryTagFilter,
       updateUploadTask,
       submitUploadTasks,
       isBootstrapping,
