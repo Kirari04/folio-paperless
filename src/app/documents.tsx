@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { FlashList } from '@shopify/flash-list';
-import type { ListRenderItemInfo } from '@shopify/flash-list';
+import type { FlashListRef, ListRenderItemInfo } from '@shopify/flash-list';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -29,6 +29,7 @@ import {
   View,
 } from 'react-native';
 
+import { useTabScrollToTop } from '@/components/tab-scroll';
 import { AppShell } from '@/components/app-shell';
 import { BulkActionSheet, type BulkActionRequest } from '@/components/bulk-action-sheet';
 import { ChoiceSheet } from '@/components/choice-sheet';
@@ -80,7 +81,7 @@ import {
   serializeLibrarySavedViewState,
   type PaperlessQueryRuleType,
 } from '@/lib/saved-view-controller';
-import { useNavigationRoute, useRouter } from '@/lib/router';
+import { useNavigationRoute, usePathname, useRouter } from '@/lib/router';
 import { usePaperlessAdvanced } from '@/lib/use-paperless-advanced';
 import {
   SavedViewEditorSheet,
@@ -117,6 +118,7 @@ function LibrarySession() {
 
 const DocumentsScreen = memo(function DocumentsScreen({ initialQuery }: { initialQuery: string }) {
   const router = useRouter();
+  const pathname = usePathname();
   const { formatNumber, t, colorScheme } = useI18n();
   const styles = useThemedStyles(libraryStyles, colorScheme);
   const { width, fontScale } = useWindowDimensions();
@@ -384,13 +386,13 @@ const DocumentsScreen = memo(function DocumentsScreen({ initialQuery }: { initia
   }, []);
 
   useEffect(() => {
-    if (!selectionActive) return;
+    if (!selectionActive || pathname !== '/documents') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       exitSelection();
       return true;
     });
     return () => subscription.remove();
-  }, [exitSelection, selectionActive]);
+  }, [exitSelection, pathname, selectionActive]);
 
   useEffect(() => {
     if (!connected) return;
@@ -523,6 +525,17 @@ const DocumentsScreen = memo(function DocumentsScreen({ initialQuery }: { initia
 
   const isWide = width > 620;
   const useGrid = viewMode ? viewMode === 'grid' : isWide;
+  const listRef = useRef<FlashListRef<DocumentItem>>(null);
+  const gridRef = useRef<FlashListRef<DocumentItem>>(null);
+  useTabScrollToTop((animated) => {
+    const visibleList = useGrid ? gridRef : listRef;
+    visibleList.current?.scrollToOffset({ offset: 0, animated });
+  });
+  const toggleDocument = useCallback((id: string) => {
+    setSelectionActive(true);
+    setSelectedIds((current) => toggleStableSelection(current, id));
+  }, []);
+  const onSelect = credentials ? toggleDocument : undefined;
   const openDocument = useCallback(
     (id: string) => router.push({ pathname: '/document/[id]', params: { id } }),
     [router],
@@ -539,14 +552,11 @@ const DocumentsScreen = memo(function DocumentsScreen({ initialQuery }: { initia
         grid={false}
         onOpen={openDocument}
         onPreload={preloadDocument}
-        onSelect={(id) => {
-          setSelectionActive(true);
-          setSelectedIds((current) => toggleStableSelection(current, id));
-        }}
+        onSelect={onSelect}
         selected={selectedIds.has(item.id)}
         selectionActive={selectionActive}
       />,
-    [openDocument, preloadDocument, selectedIds, selectionActive],
+    [onSelect, openDocument, preloadDocument, selectedIds, selectionActive],
   );
   const renderGridDocument = useCallback(
     ({ index, item }: ListRenderItemInfo<DocumentItem>) =>
@@ -556,14 +566,11 @@ const DocumentsScreen = memo(function DocumentsScreen({ initialQuery }: { initia
         grid
         onOpen={openDocument}
         onPreload={preloadDocument}
-        onSelect={(id) => {
-          setSelectionActive(true);
-          setSelectedIds((current) => toggleStableSelection(current, id));
-        }}
+        onSelect={onSelect}
         selected={selectedIds.has(item.id)}
         selectionActive={selectionActive}
       />,
-    [openDocument, preloadDocument, selectedIds, selectionActive],
+    [onSelect, openDocument, preloadDocument, selectedIds, selectionActive],
   );
   const mimeTypes = useMemo(
     () => [...new Set(documents.map((document) => document.mimeType).filter((value): value is string => Boolean(value)))].sort(),
@@ -878,33 +885,40 @@ const DocumentsScreen = memo(function DocumentsScreen({ initialQuery }: { initia
           ? t('bulk.storagePath')
           : t('bulk.owner');
 
+  const actionsDisabled = !selection.selected || advanced.phase !== 'ready';
   const listHeader = (
     <View style={styles.listHeader}>
       <View style={[styles.header, compactHeader && styles.headerCompact]}>
         {selectionActive ? (
           <>
-            <View style={[styles.selectionCopy, compactHeader && styles.selectionCopyCompact]}>
-              <Text accessibilityLiveRegion="polite" style={styles.selectionTitle}>{t('library.selectedCount', { count: formatNumber(selection.selected) })}</Text>
-              <Text style={styles.selectionMeta}>{selection.hiddenSelected ? t('library.shownHidden', { shown: formatNumber(selection.shownSelected), hidden: formatNumber(selection.hiddenSelected) }) : t('library.shownCount', { count: formatNumber(selection.shownSelected) })}</Text>
-            </View>
-            <View style={[styles.headerTools, compactHeader && styles.headerToolsCompact]}>
-              <Pressable accessibilityLabel={t('library.selectShownLabel')} disabled={!selection.shown} onPress={() => setSelectedIds((current) => selectShownDocuments(current, filteredDocuments))} style={styles.selectTextButton}>
-                <Text style={styles.selectText}>{t('library.selectShown')}</Text>
-              </Pressable>
-              <Pressable accessibilityLabel={t('library.exitSelection')} onPress={exitSelection} style={styles.headerIconButton}><X color={palette.ink} size={20} /></Pressable>
-            </View>
+            <Pressable
+              accessibilityLabel={t('library.selectShownLabel')}
+              disabled={!selection.shown || selection.shown === selection.shownSelected}
+              onPress={() => setSelectedIds((current) => selectShownDocuments(current, filteredDocuments))}
+              style={[styles.selectTextButton, selection.shown === selection.shownSelected && styles.disabledButton]}>
+              <CheckSquare2 color={palette.limeDark} size={18} />
+              <Text style={styles.selectText}>{t('library.selectShown')}</Text>
+            </Pressable>
+            <Pressable
+              disabled={!selection.selected}
+              onPress={() => setSelectedIds(new Set())}
+              style={[styles.selectTextButton, !selection.selected && styles.disabledButton]}>
+              <Text style={styles.selectText}>{t('library.clear')}</Text>
+            </Pressable>
           </>
         ) : (
           <>
             <Text accessibilityRole="header" style={styles.title}>{t('library.title')}</Text>
             <View style={[styles.headerTools, compactHeader && styles.headerToolsCompact]}>
-              <Pressable
-                accessibilityLabel={t('library.selectDocuments')}
-                disabled={!filteredDocuments.length}
-                onPress={() => setSelectionActive(true)}
-                style={[styles.headerIconButton, !filteredDocuments.length && styles.disabledButton]}>
-                <CheckSquare2 color={palette.ink} size={21} />
-              </Pressable>
+              {onSelect && (
+                <Pressable
+                  accessibilityLabel={t('library.selectDocuments')}
+                  disabled={!filteredDocuments.length}
+                  onPress={() => setSelectionActive(true)}
+                  style={[styles.headerIconButton, !filteredDocuments.length && styles.disabledButton]}>
+                  <CheckSquare2 color={palette.ink} size={21} />
+                </Pressable>
+              )}
               <Pressable
                 accessibilityLabel={t(useGrid ? 'library.listView' : 'library.gridView')}
                 onPress={() => {
@@ -1142,28 +1156,40 @@ const DocumentsScreen = memo(function DocumentsScreen({ initialQuery }: { initia
           <Text numberOfLines={1} style={styles.resultSort}>{librarySortLabel(t, sortOrder)}</Text>
         </Pressable>
       </View>
-      {selectionActive && (
-        <View style={styles.selectionBar}>
-          <View style={styles.selectionBarCopy}>
-            <Text style={styles.selectionBarTitle}>{t('library.eligibleShort', { count: formatNumber(eligibleSelection.length) })}</Text>
-            <Text numberOfLines={2} style={styles.selectionBarMeta}>{t('library.skippedCopy')}</Text>
-          </View>
-          {!!selection.selected && (
-            <Pressable onPress={() => setSelectedIds(new Set())} style={styles.clearSelectionButton}>
-              <Text style={styles.clearSelectionText}>{t('library.clear')}</Text>
-            </Pressable>
-          )}
-          <Pressable accessibilityLabel={t('library.openBulkActions')} accessibilityState={{ disabled: !selection.selected || advanced.phase !== 'ready' }} disabled={!selection.selected || advanced.phase !== 'ready'} onPress={() => { setBulkResult(null); setBulkOpen(true); }} style={[styles.bulkButton, (!selection.selected || advanced.phase !== 'ready') && styles.disabledButton]}>
-            <MoreHorizontal color={palette.accentInk} size={18} />
-            <Text style={styles.bulkButtonText}>{t('library.actions')}</Text>
-          </Pressable>
-        </View>
+      {selectionActive && selection.selected > eligibleSelection.length && (
+        <Text style={styles.selectionHint}>{t('library.skippedCopy')}</Text>
       )}
     </View>
   );
 
   return (
     <AppShell scrollable={false} showDemoBanner={false}>
+      {selectionActive && (
+        <View style={styles.selectionBar}>
+          <Pressable accessibilityLabel={t('library.exitSelection')} onPress={exitSelection} style={styles.headerIconButton}>
+            <X color={palette.ink} size={21} />
+          </Pressable>
+          <View style={styles.selectionCopy} accessibilityLiveRegion="polite">
+            <Text style={styles.selectionTitle}>{t('library.selectedCount', { count: formatNumber(selection.selected) })}</Text>
+            {!!selection.hiddenSelected && (
+              <Text style={styles.selectionMeta}>{t('library.shownHidden', {
+                shown: formatNumber(selection.shownSelected), hidden: formatNumber(selection.hiddenSelected),
+              })}</Text>
+            )}
+            {selection.selected > eligibleSelection.length && (
+              <Text style={styles.selectionMeta}>{t('library.eligibleShort', { count: formatNumber(eligibleSelection.length) })}</Text>
+            )}
+          </View>
+          <Pressable
+            accessibilityLabel={t('library.openBulkActions')}
+            accessibilityState={{ disabled: actionsDisabled }}
+            disabled={actionsDisabled}
+            onPress={() => { setBulkResult(null); setBulkOpen(true); }}
+            style={[styles.bulkButton, actionsDisabled && styles.disabledButton]}>
+            <Text style={styles.bulkButtonText}>{t('library.actions')}</Text>
+          </Pressable>
+        </View>
+      )}
       <View style={styles.librarySurfaces}>
         {([false, true] as const).map((grid) => {
           const active = useGrid === grid;
@@ -1178,6 +1204,7 @@ const DocumentsScreen = memo(function DocumentsScreen({ initialQuery }: { initia
                 { transform: [{ translateX: active ? 0 : width }] },
               ]}>
               <FlashList
+                ref={grid ? gridRef : listRef}
                 contentContainerStyle={styles.libraryContent}
                 contentInsetAdjustmentBehavior="automatic"
                 data={filteredDocuments}
@@ -1593,7 +1620,7 @@ const LibraryDocument = memo(function LibraryDocument({
   grid: boolean;
   onOpen: (id: string) => void;
   onPreload: (id: string) => void;
-  onSelect: (id: string) => void;
+  onSelect?: (id: string) => void;
   selected: boolean;
   selectionActive: boolean;
 }) {
@@ -1601,13 +1628,15 @@ const LibraryDocument = memo(function LibraryDocument({
   const styles = useThemedStyles(libraryStyles, colorScheme);
   return (
     <Pressable
-      accessibilityHint={selectionActive ? t('library.toggleSelectionHint') : t('library.openSelectHint', { details: t('library.openDetails') })}
+      accessibilityHint={selectionActive ? t('library.toggleSelectionHint') : onSelect
+        ? t('library.openSelectHint', { details: t('library.openDetails') })
+        : t('library.openDetails')}
       accessibilityLabel={document.title}
       accessibilityRole="button"
       accessibilityState={{ selected }}
       haptic="light"
-      onLongPress={() => onSelect(document.id)}
-      onPress={() => selectionActive ? onSelect(document.id) : onOpen(document.id)}
+      onLongPress={onSelect ? () => onSelect(document.id) : undefined}
+      onPress={() => selectionActive && onSelect ? onSelect(document.id) : onOpen(document.id)}
       onPressIn={() => { if (!selectionActive) onPreload(document.id); }}
       style={[
         grid ? styles.gridCard : styles.listCard,
@@ -1672,12 +1701,8 @@ const libraryStyles = createThemedStyleSheet({
   headerTools: { flexDirection: 'row', alignItems: 'center', marginRight: -8 },
   headerToolsCompact: { alignSelf: 'stretch', justifyContent: 'flex-end' },
   headerIconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  selectTextButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 11, borderRadius: radii.sm, backgroundColor: palette.paper },
-  selectText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 11, fontWeight: '900' },
-  selectionCopy: { flex: 1, minWidth: 0 },
-  selectionCopyCompact: { flex: 0 },
-  selectionTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 28, fontWeight: '700' },
-  selectionMeta: { color: palette.muted, fontFamily: fonts.sans, fontSize: 10, fontWeight: '800', marginTop: 2 },
+  selectTextButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  selectText: { flexShrink: 1, color: palette.limeDark, fontFamily: fonts.sans, fontSize: 14, fontWeight: '600' },
   search: {
     minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 9, paddingLeft: 15, paddingRight: 3,
     borderRadius: radii.md, backgroundColor: palette.paper, borderWidth: 1, borderColor: palette.line,
@@ -1880,14 +1905,17 @@ const libraryStyles = createThemedStyleSheet({
   resultSeparator: {
     height: 10,
   },
-  selectionBar: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 9, padding: 11, marginTop: -4, marginBottom: 12, borderRadius: radii.lg, backgroundColor: palette.inverseSurface },
-  selectionBarCopy: { flex: 1, minWidth: 0 },
-  selectionBarTitle: { color: palette.onDark, fontFamily: fonts.sans, fontSize: 12, fontWeight: '900' },
-  selectionBarMeta: { color: palette.cameraTextMuted, fontFamily: fonts.sans, fontSize: 9, lineHeight: 13, marginTop: 2 },
-  clearSelectionButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
-  clearSelectionText: { color: palette.onDark, fontFamily: fonts.sans, fontSize: 10, fontWeight: '900' },
-  bulkButton: { minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 13, borderRadius: radii.sm, backgroundColor: palette.lime },
-  bulkButtonText: { color: palette.accentInk, fontFamily: fonts.sans, fontSize: 11, fontWeight: '900' },
+  selectionBar: {
+    width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', flexDirection: 'row',
+    alignItems: 'center', gap: 10, paddingVertical: 8, paddingLeft: 8, paddingRight: 20,
+    borderBottomWidth: 1, borderBottomColor: palette.line, backgroundColor: palette.paper,
+  },
+  selectionCopy: { flex: 1, minWidth: 0 },
+  selectionTitle: { color: palette.ink, fontSize: 18, fontWeight: '600' },
+  selectionMeta: { color: palette.muted, fontSize: 13, marginTop: 2 },
+  selectionHint: { color: palette.muted, fontSize: 13, marginBottom: 10 },
+  bulkButton: { minHeight: 44, maxWidth: '40%', justifyContent: 'center', paddingHorizontal: 16, borderRadius: radii.md, backgroundColor: palette.lime },
+  bulkButtonText: { color: palette.accentInk, fontSize: 15, fontWeight: '600', textAlign: 'center' },
   disabledButton: { opacity: 0.42 },
   listCard: {
     flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14,

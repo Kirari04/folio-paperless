@@ -8,7 +8,7 @@ import {
 } from 'lucide-react-native';
 import type { SFSymbol } from 'expo-symbols';
 import { useEffect, useState } from 'react';
-import { Animated, Easing, Text, View } from 'react-native';
+import { Animated, Easing, Keyboard, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { createThemedStyleSheet, fonts, maxContentWidth, palette, radii, useThemedStyles } from '@/constants/theme';
@@ -35,10 +35,12 @@ function isActive(pathname: string, href: NavItem['href']) {
 export function BottomNav({
   activePathname,
   onTabNavigate,
+  onTabReselect,
   visible = true,
 }: {
   activePathname?: TabPathname;
   onTabNavigate?: (pathname: TabPathname) => void;
+  onTabReselect?: (pathname: TabPathname) => void;
   visible?: boolean;
 }) {
   const currentPathname = usePathname();
@@ -78,6 +80,26 @@ export function BottomNav({
     },
   ];
 
+  function renderTab(item: NavItem) {
+    const active = isActive(pathname, item.href);
+    return (
+      <NavButton
+        key={item.href}
+        {...item}
+        active={active}
+        onPress={() => {
+          Keyboard.dismiss();
+          if (active) {
+            onTabReselect?.(item.href);
+            return;
+          }
+          onTabNavigate?.(item.href);
+          router.navigate(item.href);
+        }}
+      />
+    );
+  }
+
   return (
     <View
       accessibilityElementsHidden={!visible}
@@ -88,19 +110,7 @@ export function BottomNav({
         { paddingBottom: Math.max(insets.bottom, 4) },
       ]}>
       <View style={styles.nav}>
-        {items.slice(0, 2).map((item) => (
-          <NavButton
-            key={item.href}
-            {...item}
-            active={isActive(pathname, item.href)}
-            onPress={() => {
-              if (!isActive(pathname, item.href)) {
-                onTabNavigate?.(item.href);
-                router.navigate(item.href);
-              }
-            }}
-          />
-        ))}
+        {items.slice(0, 2).map(renderTab)}
 
         <Pressable
           accessibilityLabel={t('nav.scan')}
@@ -116,19 +126,7 @@ export function BottomNav({
           />
         </Pressable>
 
-        {items.slice(2).map((item) => (
-          <NavButton
-            key={item.href}
-            {...item}
-            active={isActive(pathname, item.href)}
-            onPress={() => {
-              if (!isActive(pathname, item.href)) {
-                onTabNavigate?.(item.href);
-                router.navigate(item.href);
-              }
-            }}
-          />
-        ))}
+        {items.slice(2).map(renderTab)}
       </View>
     </View>
   );

@@ -1,19 +1,21 @@
 import { Check, CheckCircle2, ChevronRight, CircleAlert, Clock3 } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Text, View } from 'react-native';
 
+import { useTabScrollToTop } from '@/components/tab-scroll';
 import { AppShell } from '@/components/app-shell';
 import { DemoModeBanner } from '@/components/demo-mode-banner';
 import { DocumentCard } from '@/components/document-card';
 import { DocumentThumbnail } from '@/components/document-thumbnail';
 import { MotionPressable as Pressable, animateLayout, hapticFeedback } from '@/components/motion';
-import { createThemedStyleSheet, palette, radii } from '@/constants/theme';
+import { bottomNavHeight, createThemedStyleSheet, maxContentWidth, palette, radii } from '@/constants/theme';
 import { useApp } from '@/context/app-context';
 import { useI18n } from '@/context/ui-preferences-context';
 import { presentRuntimeError } from '@/i18n/error-presentation';
 import { isPendingDocument } from '@/lib/document-routing';
 import { reviewQueue } from '@/lib/inbox-queue';
-import { useRouter } from '@/lib/router';
+import { useNavigationRoute, useRouter } from '@/lib/router';
+import type { DocumentItem } from '@/types/document';
 
 export default function InboxScreen() {
   const { activeProfile } = useApp();
@@ -22,6 +24,18 @@ export default function InboxScreen() {
 
 function ReviewInbox() {
   const router = useRouter();
+  const route = useNavigationRoute();
+  const list = useRef<FlatList<DocumentItem>>(null);
+  const lastReview = useRef<number | null>(null);
+  useTabScrollToTop((animated) => list.current?.scrollToOffset({ offset: 0, animated }));
+
+  // Review now opens the current document. Switching tabs or returning from
+  // document details should preserve the position in Up next.
+  useEffect(() => {
+    if (route.pathname !== '/inbox' || !route.params.review || route.key === lastReview.current) return;
+    lastReview.current = route.key;
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [route]);
   const { t, formatNumber, formatDocumentDate } = useI18n();
   const { profileConfigured, inboxDocuments, approveDocument, isSyncing, refresh } = useApp();
   const [notice, setNotice] = useState<{ message: string; error?: boolean } | null>(null);
@@ -64,8 +78,8 @@ function ReviewInbox() {
     setNotice({ message: t('inbox.deferred', { title: document.title }) });
   }
 
-  return (
-    <AppShell showDemoBanner={false} onRefresh={() => void refresh().catch(() => {})} refreshing={isSyncing}>
+  const header = (
+    <>
       <View style={styles.header}>
         <Text accessibilityRole="header" style={styles.title}>{t('inbox.title')}</Text>
         {!!document && (
@@ -129,12 +143,7 @@ function ReviewInbox() {
             </View>
           </View>
           {!!notice && <Feedback {...notice} />}
-          {!!upNext.length && (
-            <>
-              <Text style={styles.upNext} accessibilityRole="header">{t('inbox.upNext')}</Text>
-              {upNext.slice(0, 5).map((item) => <DocumentCard key={item.id} document={item} from="inbox" />)}
-            </>
-          )}
+          {!!upNext.length && <Text style={styles.upNext} accessibilityRole="header">{t('inbox.upNext')}</Text>}
         </>
       ) : (
         <>
@@ -149,6 +158,22 @@ function ReviewInbox() {
           </View>
         </>
       )}
+    </>
+  );
+
+  return (
+    <AppShell showDemoBanner={false} scrollable={false}>
+      <FlatList
+        ref={list}
+        contentContainerStyle={styles.content}
+        data={upNext}
+        keyExtractor={(item) => item.id}
+        ListHeaderComponent={header}
+        onRefresh={() => void refresh().catch(() => {})}
+        refreshing={isSyncing}
+        renderItem={({ item }) => <DocumentCard document={item} from="inbox" />}
+        showsVerticalScrollIndicator={false}
+      />
     </AppShell>
   );
 }
@@ -172,6 +197,10 @@ function MetadataRow({ label, value }: { label: string; value: string }) {
 }
 
 const styles = createThemedStyleSheet({
+  content: {
+    width: '100%', maxWidth: maxContentWidth, alignSelf: 'center',
+    paddingHorizontal: 20, paddingTop: 12, paddingBottom: bottomNavHeight + 34,
+  },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, minHeight: 48, marginBottom: 6 },
   title: { flexShrink: 1, color: palette.ink, fontSize: 30, fontWeight: '700', letterSpacing: -0.7 },
   remaining: { color: palette.muted, fontSize: 14, maxWidth: '40%' },

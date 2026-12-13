@@ -1,6 +1,6 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { ArrowRight, CheckCircle2, FileUp, Inbox, ListChecks, Search, X } from 'lucide-react-native';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ActivityIndicator, Text, TextInput, View } from 'react-native';
 
 import { AppShell } from '@/components/app-shell';
@@ -14,6 +14,8 @@ import { createThemedStyleSheet, fonts, palette, radii } from '@/constants/theme
 import { useApp } from '@/context/app-context';
 import { useI18n } from '@/context/ui-preferences-context';
 import { presentRuntimeError } from '@/i18n/error-presentation';
+import { sortLibraryDocuments } from '@/lib/library-filters';
+import { reviewableCount } from '@/lib/inbox-queue';
 import { useRouter } from '@/lib/router';
 import { presentSyncStatus, type SyncStatusTone } from '@/lib/sync-status-presentation';
 
@@ -107,7 +109,15 @@ function WorkspaceHome() {
   const taskSummary = t('home.taskCenterSummary', {
     active: formatNumber(active), failed: formatNumber(failed),
   });
-  const count = inboxDocuments.length;
+  const hasInbox = inboxDocuments.length > 0;
+  const count = reviewableCount(inboxDocuments);
+  const inboxTitle = !hasInbox ? t('home.inboxClear')
+    : count === 0 ? t(inboxDocuments.some((item) => item.processingError) ? 'inbox.processingIssue' : 'inbox.processing')
+    : count === 1 ? t('home.inboxOne') : t('home.inboxMany', { count: formatNumber(count) });
+  const recentDocuments = useMemo(
+    () => sortLibraryDocuments(documents, 'added-desc').slice(0, 6),
+    [documents],
+  );
   const libraryCount = profileConfigured ? totalDocuments : documents.length;
 
   return (
@@ -170,16 +180,14 @@ function WorkspaceHome() {
       )}
 
       <Pressable
-        onPress={() => count ? router.push('/inbox') : openLibrary()}
+        onPress={() => hasInbox ? router.push({ pathname: '/inbox', params: { review: '1' } }) : openLibrary()}
         style={styles.inbox}>
         <View style={styles.icon}>
-          {count ? <Inbox color={palette.limeDark} size={23} /> : <CheckCircle2 color={palette.limeDark} size={23} />}
+          {hasInbox ? <Inbox color={palette.limeDark} size={23} /> : <CheckCircle2 color={palette.limeDark} size={23} />}
         </View>
         <View style={styles.inboxCopy}>
-          <Text style={styles.inboxTitle}>
-            {count === 0 ? t('home.inboxClear') : count === 1 ? t('home.inboxOne') : t('home.inboxMany', { count: formatNumber(count) })}
-          </Text>
-          <Text style={styles.link}>{t(count ? 'home.reviewNow' : 'home.seeArchive')}</Text>
+          <Text style={styles.inboxTitle}>{inboxTitle}</Text>
+          <Text style={styles.link}>{t(count ? 'home.reviewNow' : hasInbox ? 'home.openInbox' : 'home.seeArchive')}</Text>
         </View>
         <ArrowRight color={palette.limeDark} size={20} />
       </Pressable>
@@ -201,7 +209,7 @@ function WorkspaceHome() {
       />
       {documents.length ? (
         <>
-          {documents.slice(0, 6).map((document) => <DocumentCard document={document} key={document.id} />)}
+          {recentDocuments.map((document) => <DocumentCard document={document} key={document.id} />)}
           <Text style={styles.total}>
             {libraryCount === 1 ? t('library.countOne') : formatNumber(libraryCount) + ' ' + t(profileConfigured ? 'home.libraryDocuments' : 'home.sampleDocuments')}
           </Text>
