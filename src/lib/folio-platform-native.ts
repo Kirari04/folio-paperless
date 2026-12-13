@@ -40,7 +40,15 @@ declare class FolioPlatformNativeModule
   excludeFileFromBackupAsync(fileUri: string): Promise<void>;
   acquireProtectedStorageLeaseAsync(): Promise<string>;
   releaseProtectedStorageLeaseAsync(leaseId: string): Promise<void>;
+  editScanPageAsync(uri: string, corners: number[], turns: number): Promise<string>;
+  createScanPdfAsync(uris: string[]): Promise<string>;
+  hasGooglePlayServices?(): boolean;
 }
+
+export type FolioScanNativePort = Pick<
+  FolioPlatformNativeModule,
+  'editScanPageAsync' | 'createScanPdfAsync' | 'hasGooglePlayServices'
+>;
 
 export interface FolioProtectedStorageNativePort {
   acquireProtectedStorageLeaseAsync(): Promise<string>;
@@ -49,6 +57,14 @@ export interface FolioProtectedStorageNativePort {
 
 const folioPlatformModule =
   requireOptionalNativeModule<FolioPlatformNativeModule>('FolioPlatform');
+
+export function getFolioScanNativeModule(): FolioScanNativePort | null {
+  if (
+    typeof folioPlatformModule?.editScanPageAsync !== 'function'
+    || typeof folioPlatformModule.createScanPdfAsync !== 'function'
+  ) return null;
+  return folioPlatformModule;
+}
 
 export function getFolioPlatformNativeModule(): FolioPlatformNativePort | null {
   return folioPlatformModule;

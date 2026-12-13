@@ -5,6 +5,18 @@ on:
     branches:
       - main
       - dev
+  # Seed the base-branch Gradle cache when Android build inputs change.
+  push:
+    branches: [dev]
+    paths:
+      - .github/workflows/ci.yml
+      - scripts/ci-android-debug.sh
+      - package*.json
+      - patches/**
+      - modules/**/android/**
+      - plugins/**
+      - app.config.js
+      - app.json
   workflow_dispatch:
 
 permissions:
@@ -16,6 +28,7 @@ concurrency:
 
 jobs:
   pr-title:
+    if: github.event_name != 'push'
     name: PR title
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -46,6 +59,7 @@ jobs:
           NODE
 
   quality:
+    if: github.event_name != 'push'
     name: Quality
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -73,7 +87,10 @@ jobs:
       - name: Lint
         run: npm run lint
       - name: Check Expo dependency compatibility
-        run: npx expo-doctor
+        env:
+          # Validate the lockfile against the compatibility table bundled with Expo.
+          EXPO_OFFLINE: "1"
+        run: npx --yes expo-doctor@1.21.9
       - name: Export web bundle
         env:
           CI: "1"
@@ -98,6 +115,8 @@ jobs:
           java-version: "17"
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' || (github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main') }}
       - name: Install dependencies
         run: npm ci
       - name: Generate Android project
@@ -108,9 +127,9 @@ jobs:
       - name: Assemble debug APK
         env:
           NODE_ENV: development
-        working-directory: android
-        run: ./gradlew :app:assembleDebug --build-cache --no-daemon
+        run: ./scripts/ci-android-debug.sh
       - name: Upload debug APK
+        if: github.event_name != 'push'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: folio-pr-${{ github.event.pull_request.number || github.run_number }}-debug
@@ -119,6 +138,7 @@ jobs:
           retention-days: 7
 
   ios-unsigned:
+    if: github.event_name != 'push'
     name: iOS unsigned release build
     runs-on: macos-26
     timeout-minutes: 50
@@ -164,7 +184,7 @@ jobs:
 
   required-checks:
     name: Required checks
-    if: always()
+    if: always() && github.event_name != 'push'
     needs:
       - pr-title
       - quality

@@ -4,13 +4,28 @@ import { Platform } from 'react-native';
 import type { ScanResult } from 'expo-document-scanner';
 
 import { createIOSScanPdf } from '@/lib/folio-ios-support-native';
+import { getFolioScanNativeModule } from '@/lib/folio-platform-native';
 
-export type SmartScanPage = {
+export const MAX_MANUAL_SCAN_PAGES = 20;
+export const FULL_SCAN_PAGE = [0, 0, 1, 0, 1, 1, 0, 1];
+const SCAN_CACHE_PREFIX = 'folio-scan-';
+const SCAN_CACHE_RETENTION_SECONDS = 24 * 60 * 60;
+
+export type ScanPageSource = {
   uri: string;
+  width: number;
+  height: number;
+  corners?: number[];
+  turns?: number;
 };
 
-export type SmartScanSession = {
-  pages: SmartScanPage[];
+export type ScanPage = {
+  uri: string;
+  source?: ScanPageSource;
+};
+
+export type ScanSession = {
+  pages: ScanPage[];
   pdfUri?: string;
 };
 
@@ -28,11 +43,46 @@ export async function discardTemporaryFiles(uris: (string | undefined)[]) {
   );
 }
 
-export async function discardSmartScan(session: SmartScanSession) {
+export async function discardScan(session: ScanSession) {
   await discardTemporaryFiles([
-    ...session.pages.map((page) => page.uri),
+    ...session.pages.flatMap((page) => [page.uri, page.source?.uri]),
     session.pdfUri,
   ]);
+}
+
+export const androidManualScanner = Platform.OS === 'android' ? getFolioScanNativeModule() : null;
+
+export async function retainManualScanPhoto(uri: string) {
+  const directory = FileSystem.cacheDirectory;
+  const filename = uri.split('/').at(-1);
+  if (!directory || !filename || !androidManualScanner) return uri;
+  const destination = directory + SCAN_CACHE_PREFIX + filename;
+  await FileSystem.moveAsync({ from: uri, to: destination });
+  return destination;
+}
+
+export async function pruneStaleScanFiles() {
+  const directory = FileSystem.cacheDirectory;
+  if (!directory || !androidManualScanner) return;
+  const cutoff = Date.now() / 1000 - SCAN_CACHE_RETENTION_SECONDS;
+  const names = await FileSystem.readDirectoryAsync(directory).catch(() => []);
+  const scanFiles = names.filter((name) => name.startsWith(SCAN_CACHE_PREFIX) && /\.(jpg|pdf)$/.test(name));
+  const stale = await Promise.all(scanFiles.map(async (name) => {
+    const uri = directory + name;
+    const info = await FileSystem.getInfoAsync(uri).catch(() => null);
+    return info?.exists && !info.isDirectory && info.modificationTime < cutoff ? uri : undefined;
+  }));
+  await discardTemporaryFiles(stale);
+}
+
+export async function editManualScanPage(source: ScanPageSource, corners: number[], turns: number) {
+  if (!androidManualScanner) throw new SmartScannerUnavailableError();
+  const isOriginal = turns === 0 && corners.length === FULL_SCAN_PAGE.length
+    && corners.every((value, index) => value === FULL_SCAN_PAGE[index]);
+  return {
+    uri: isOriginal ? source.uri : await androidManualScanner.editScanPageAsync(source.uri, corners, turns),
+    source: { ...source, corners, turns },
+  };
 }
 
 export class SmartScannerUnavailableError extends Error {
@@ -71,7 +121,7 @@ function scanName(extension: string) {
   return `Scan ${day} ${time}.${extension}`;
 }
 
-export async function launchSmartScanner(): Promise<SmartScanSession | null> {
+export async function launchSmartScanner(): Promise<ScanSession | null> {
   let scanDocument: (options: {
     quality?: number;
     includeBase64?: boolean;
@@ -109,19 +159,31 @@ export async function launchSmartScanner(): Promise<SmartScanSession | null> {
   }
 }
 
-async function createPdfFromPages(pages: SmartScanPage[]) {
+async function createPdfFromPages(pages: ScanPage[]) {
   if (Platform.OS !== 'ios') {
     throw new Error('The document scanner did not return its expected multi-page PDF.');
   }
   return createIOSScanPdf(pages.map((page) => page.uri));
 }
 
-export async function prepareSmartScan(session: SmartScanSession): Promise<PreparedScanFile> {
+export async function prepareScan(
+  session: ScanSession,
+  captureKind: 'smart' | 'manual' = 'smart',
+): Promise<PreparedScanFile> {
   const pageCount = session.pages.length;
 
   if (session.pdfUri) {
     return {
       uri: session.pdfUri,
+      name: scanName('pdf'),
+      mimeType: 'application/pdf',
+      pageCount,
+    };
+  }
+
+  if (captureKind === 'manual' && androidManualScanner) {
+    return {
+      uri: await androidManualScanner.createScanPdfAsync(session.pages.map((page) => page.uri)),
       name: scanName('pdf'),
       mimeType: 'application/pdf',
       pageCount,

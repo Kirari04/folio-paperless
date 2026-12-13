@@ -22,6 +22,7 @@ import {
   requireBiometricSupport,
   setRuntimeNotificationPreferences,
 } from '@/lib/device-features';
+import { credentialsForPublication, sameCredentialContext } from '@/lib/credential-context';
 import { savePaperlessDocument, sharePaperlessDocument } from '@/lib/document-files';
 import { submitPersistentBulkTask } from '@/lib/bulk-document-controller';
 import {
@@ -137,6 +138,10 @@ import {
   sortLibraryDocuments,
 } from '@/lib/library-filters';
 import {
+  canServeCachedLibraryResults,
+  type LibraryResultSource,
+} from '@/lib/library-search-policy';
+import {
   createSavedViewSnapshot,
   filterSavedViewSnapshot,
   resolveSavedViewSnapshot,
@@ -213,6 +218,7 @@ import { overlayPendingMetadataUpdates } from '@/lib/metadata-update';
 import { OfflineSyncCoordinator, type SyncTrigger } from '@/lib/offline-sync';
 import { drainOfflineDownloads } from '@/lib/offline-download-worker';
 import { dispatchTaskNotification } from '@/lib/task-notification-outbox';
+import { inboxStatusFromTags, isInboxTagOption } from '@/lib/inbox-tag';
 
 const PREFERENCES_KEY = 'folio.preferences';
 const platformStore = createPlatformStringStore();
@@ -268,8 +274,12 @@ const profileDataRemovalTransaction: ProfileDataRemovalTransaction = {
   },
 };
 const metadataUpdateController = new MetadataUpdateController(folioRepository);
+export const appSessionStartedAt = Date.now();
+
 const defaultPreferences: AppPreferences = {
+  autoLaunchScanner: true,
   biometricLock: false,
+  realThumbnails: true,
   processingNotifications: false,
   notificationPrivacy: 'redacted',
   osSearchEnabled: false,
@@ -294,7 +304,11 @@ type ImportFile = {
   textContent?: string;
 };
 
-type ImportDocumentOptions = {
+type IntakeRejectionOptions = {
+  recordFullyRejectedBatch?: boolean;
+};
+
+type ImportDocumentOptions = IntakeRejectionOptions & {
   onProgress?: (progress: number) => void;
   metadata?: UploadMetadataDraft;
   presetId?: string;
@@ -336,6 +350,7 @@ type AppContextValue = {
   connectionInfo: PaperlessConnectionInfo | null;
   creationCapabilities: PaperlessCreationCapabilities;
   isBootstrapping: boolean;
+  restoringCredentials: boolean;
   isSyncing: boolean;
   lastSynced: string;
   syncState: 'demo' | 'cached' | 'syncing' | 'current' | 'offline' | 'error';
@@ -391,7 +406,11 @@ type AppContextValue = {
   ) => Promise<void>;
   importDocument: (file: ImportFile, options?: ImportDocumentOptions) => Promise<void>;
   importDocuments: (files: ImportFile[], options?: ImportDocumentOptions) => Promise<AppIntakeBatchResult>;
-  prepareDocuments: (files: ImportFile[], source?: IntakeSource) => Promise<AppIntakeBatchResult>;
+  prepareDocuments: (
+    files: ImportFile[],
+    source?: IntakeSource,
+    options?: IntakeRejectionOptions,
+  ) => Promise<AppIntakeBatchResult>;
   dismissIntakeRejectionBatch: (batchId: string) => void;
   updateUploadTask: (taskId: string, metadata: UploadMetadataDraft, presetId?: string) => Promise<void>;
   submitUploadTasks: (taskIds: string[]) => Promise<void>;
@@ -443,6 +462,7 @@ type AppContextValue = {
   searchLibrary: (request: PaperlessLibraryRequest) => Promise<{
     documents: DocumentItem[];
     totalDocuments: number;
+    source: LibraryResultSource;
   }>;
   loadTrash: () => Promise<PaperlessTrashWorkspace>;
   restoreTrash: (ids: string[]) => Promise<void>;
@@ -628,27 +648,11 @@ function profileDisplayName(serverUrl: string) {
   }
 }
 
-function normalizedCredentialHeaders(headers?: Record<string, string>) {
-  return Object.entries(headers ?? {})
-    .map(([name, value]) => [name.toLowerCase(), value] as const)
-    .sort(([left], [right]) => left.localeCompare(right));
-}
-
 function credentialContextsMatch(
   left: PaperlessCredentials,
   right: PaperlessCredentials,
 ) {
-  try {
-    return left.profileId === right.profileId
-      && normalizeServerUrl(left.serverUrl) === normalizeServerUrl(right.serverUrl)
-      && left.token === right.token
-      && left.clientIdentityRef === right.clientIdentityRef
-      && (left.authorizationScheme ?? 'Token') === (right.authorizationScheme ?? 'Token')
-      && JSON.stringify(normalizedCredentialHeaders(left.customHeaders))
-        === JSON.stringify(normalizedCredentialHeaders(right.customHeaders));
-  } catch {
-    return false;
-  }
+  return sameCredentialContext(left, right);
 }
 
 async function credentialsForProfile(
@@ -779,11 +783,7 @@ function applyDocumentChanges(document: DocumentItem, changes: DocumentChanges):
         ? document.archiveSerialNumber
         : changes.archiveSerialNumber,
     customFields: changes.customFields ?? document.customFields,
-    status: tags
-      ? tags.some((tag) => tag.name.toLocaleLowerCase() === 'inbox')
-        ? 'inbox'
-        : 'archived'
-      : document.status,
+    status: tags ? inboxStatusFromTags(tags) : document.status,
   };
 }
 
@@ -1000,6 +1000,7 @@ export function AppProvider({ children }: PropsWithChildren) {
   const [creationCapabilities, setCreationCapabilities] =
     useState<PaperlessCreationCapabilities>(demoCreationCapabilities);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
+  const [restoringCredentials, setRestoringCredentials] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSynced, setLastSynced] = useState('');
   const [syncState, setSyncState] = useState<AppContextValue['syncState']>('demo');
@@ -1046,11 +1047,15 @@ export function AppProvider({ children }: PropsWithChildren) {
     nextCredentials: PaperlessCredentials | null,
     options: { networkReady?: boolean } = {},
   ) => {
-    foregroundCredentialBinding.current = nextCredentials
-      ? { generation: profileGeneration.current, credentials: nextCredentials }
+    const published = credentialsForPublication(
+      foregroundCredentialBinding.current?.credentials ?? null,
+      nextCredentials,
+    );
+    foregroundCredentialBinding.current = published
+      ? { generation: profileGeneration.current, credentials: published }
       : null;
-    setNetworkCredentialsReady(!!nextCredentials && options.networkReady !== false);
-    setCredentials(nextCredentials);
+    setNetworkCredentialsReady(!!published && options.networkReady !== false);
+    setCredentials(published);
   }, []);
 
   const refreshProfileOwnership = useCallback(async () => {
@@ -1746,9 +1751,14 @@ export function AppProvider({ children }: PropsWithChildren) {
       try {
         const savedPreferences = await loadStoredValue<AppPreferences>(PREFERENCES_KEY);
         if (!active) return;
-        const restoredPreferences = savedPreferences
+        const merged = savedPreferences
           ? { ...defaultPreferences, ...savedPreferences }
           : defaultPreferences;
+        // A blob written before a preference existed, or one whose file was
+        // tampered with, must not hand a non-boolean to the card renderer.
+        const restoredPreferences: AppPreferences = typeof merged.realThumbnails === 'boolean'
+          ? merged
+          : { ...merged, realThumbnails: defaultPreferences.realThumbnails };
         setRuntimeNotificationPreferences(
           restoredPreferences.processingNotifications,
           restoredPreferences.notificationPrivacy,
@@ -1847,6 +1857,9 @@ export function AppProvider({ children }: PropsWithChildren) {
         setTotalDocuments(cached?.totalDocuments ?? 0);
         setLastSynced(cached?.lastSyncedAt ?? '');
         setSyncState(cached ? 'cached' : 'syncing');
+        // Render cached content immediately. External links must wait for the
+        // local credential lookup before treating this profile as signed out.
+        setRestoringCredentials(true);
         setIsBootstrapping(false);
 
         let cachedCredentials: PaperlessCredentials;
@@ -1861,6 +1874,7 @@ export function AppProvider({ children }: PropsWithChildren) {
         }
         if (!active) return;
         publishCredentials(cachedCredentials, { networkReady: false });
+        setRestoringCredentials(false);
         let refreshedCredentials: PaperlessCredentials;
         try {
           refreshedCredentials = await credentialsForProfile(profile);
@@ -1881,6 +1895,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       } finally {
         if (active) {
           setPreferencesReady(true);
+          setRestoringCredentials(false);
           setIsBootstrapping(false);
         }
       }
@@ -2709,8 +2724,9 @@ export function AppProvider({ children }: PropsWithChildren) {
       const document = documents.find((item) => item.id === id);
       if (!document) return;
       assertDocumentReady(document);
+      // Remove the server's inbox tags, whatever they are named.
       const remainingTags = catalog.tags.filter(
-        (tag) => document.tagIds.includes(tag.id) && tag.name.toLocaleLowerCase() !== 'inbox',
+        (tag) => document.tagIds.includes(tag.id) && !isInboxTagOption(tag),
       );
       await updateDocument(id, { tags: remainingTags });
       if (activeProfileIdRef.current !== operationProfileId) return;
@@ -2944,9 +2960,17 @@ export function AppProvider({ children }: PropsWithChildren) {
               ),
             ).catch(() => undefined);
           }
-          return { documents: result.documents, totalDocuments: result.totalDocuments };
-        } catch {
+          return {
+            documents: result.documents,
+            totalDocuments: result.totalDocuments,
+            source: 'server' as const,
+          };
+        } catch (error) {
           // Continue with cached metadata for transient network/server errors.
+          // Anything else — a rejected token, a removed permission, a refused
+          // API version — has to reject so the library screen shows the error
+          // instead of serving stale documents as filtered results.
+          if (!canServeCachedLibraryResults(error)) throw error;
         }
       }
 
@@ -2960,7 +2984,7 @@ export function AppProvider({ children }: PropsWithChildren) {
           );
           if (snapshot) {
             const filtered = filterSavedViewSnapshot(snapshot, request);
-            return { documents: filtered, totalDocuments: filtered.length };
+            return { documents: filtered, totalDocuments: filtered.length, source: 'cache' as const };
           }
         }
         throw new Error(translateRuntime('appError.savedViewLiveRules'));
@@ -2983,7 +3007,7 @@ export function AppProvider({ children }: PropsWithChildren) {
           .toLocaleLowerCase()
           .includes(normalizedQuery);
       });
-      return { documents: filtered, totalDocuments: filtered.length };
+      return { documents: filtered, totalDocuments: filtered.length, source: 'cache' as const };
     },
     [catalog, credentials, documents, online],
   );
@@ -3233,6 +3257,9 @@ export function AppProvider({ children }: PropsWithChildren) {
           source: options.source ?? 'picker',
         },
       );
+      if (options.recordFullyRejectedBatch === false && !staged.accepted.length) {
+        return staged;
+      }
       const selectedPreset = options.presetId
         ? uploadPresets.find((preset) => preset.id === options.presetId && preset.profileId === profileId)
         : undefined;
@@ -3348,12 +3375,13 @@ export function AppProvider({ children }: PropsWithChildren) {
   );
 
   const prepareDocuments = useCallback(
-    async (files: ImportFile[], source: IntakeSource = 'picker') => {
+    async (files: ImportFile[], source: IntakeSource = 'picker', options?: IntakeRejectionOptions) => {
       const profileId = credentials?.profileId ?? activeProfileIdRef.current;
       const preset = profileId
         ? defaultPresetForSource(uploadPresets, profileId, source)
         : undefined;
       return importDocuments(files, {
+        ...options,
         source,
         deferSubmission: true,
         presetId: preset?.id,
@@ -4072,6 +4100,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       connectionInfo,
       creationCapabilities,
       isBootstrapping,
+      restoringCredentials,
       isSyncing,
       lastSynced,
       syncState,
@@ -4165,6 +4194,7 @@ export function AppProvider({ children }: PropsWithChildren) {
       updateUploadTask,
       submitUploadTasks,
       isBootstrapping,
+      restoringCredentials,
       isSyncing,
       lastSynced,
       syncState,

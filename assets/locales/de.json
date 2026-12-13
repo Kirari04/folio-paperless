@@ -3,6 +3,7 @@
     "CFBundleDisplayName": "Folio für Paperless",
     "NSCameraUsageDescription": "Erlaube Folio, Papierdokumente zu scannen.",
     "NSFaceIDUsageDescription": "Erlaube Folio, deine Dokumentvorschauen mit Face ID zu schützen.",
+    "NSLocalNetworkUsageDescription": "Erlaube Folio, sich direkt mit einem Paperless-Server in deinem lokalen Netzwerk zu verbinden.",
     "Localizable.strings": {
       "folio_quick_scan_short": "Schnellscan",
       "folio_quick_scan_long": "Ein Papierdokument scannen",
@@ -15,6 +16,7 @@
     }
   },
   "android": {
+    "app_name": "Folio für Paperless",
     "CFBundleDisplayName": "Folio für Paperless",
     "NSCameraUsageDescription": "Erlaube Folio, Papierdokumente zu scannen.",
     "NSFaceIDUsageDescription": "Erlaube Folio, deine Dokumentvorschauen mit Face ID zu schützen.",

@@ -5,6 +5,7 @@ import {
   Cloud,
   Fingerprint,
   KeyRound,
+  Link2,
   LogOut,
   Plus,
   Server,
@@ -12,8 +13,9 @@ import {
   Trash2,
   UserRound,
 } from 'lucide-react-native';
-import { useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Alert,
   Platform,
@@ -27,6 +29,7 @@ import { KeyboardSheet, type KeyboardSheetHandle } from '@/components/keyboard-s
 import { MotionPressable as Pressable, animateLayout, hapticFeedback } from '@/components/motion';
 import { createThemedStyleSheet, fonts, palette, radii } from '@/constants/theme';
 import { useApp } from '@/context/app-context';
+import { useAppPrivacy } from '@/context/app-privacy-context';
 import { useI18n } from '@/context/ui-preferences-context';
 import { presentAuthError } from '@/lib/auth/error-presentation';
 import {
@@ -37,6 +40,18 @@ import type {
   ConnectionProfileAuthDraft,
   ConnectionProfileDraft,
 } from '@/lib/auth/profile-management';
+import type {
+  ConnectionLinkAuthKind,
+  ConnectionProfilePrefill,
+} from '@/lib/auth/connection-link';
+import {
+  INITIAL_CONNECTION_LINK_INTAKE,
+  isProfileAuthKindAvailable,
+  reduceConnectionLinkIntake,
+  profileSheetPresentation,
+  type ConnectionLinkIntakeEvent,
+} from '@/lib/auth/connection-link-intake';
+import type { ConnectionLinkRequest } from '@/lib/auth/connection-link-requests';
 import type { ClientIdentityMetadata, ConnectionProfile } from '@/lib/auth/profile-store';
 import type { TranslationKey } from '@/i18n/catalogs';
 
@@ -60,7 +75,15 @@ function emptyHeaders(): HeaderDraft[] {
   ];
 }
 
-export function ProfileManagerSheet({ visible, onDismiss }: {
+export function ProfileManagerSheet({ connectRequest, visible, onDismiss }: {
+  /**
+   * Public connection settings carried by a folio-paperless://connect link.
+   * They only fill the add-profile form: the person still confirms the fields,
+   * the connection test stays mandatory, and no secret can arrive this way. A
+   * request that arrives while a form is open or an action is in flight never
+   * replaces that work; the person chooses whether to use the link.
+   */
+  connectRequest?: ConnectionLinkRequest | null;
   visible: boolean;
   onDismiss: () => void;
 }) {
@@ -103,15 +126,143 @@ export function ProfileManagerSheet({ visible, onDismiss }: {
     clientIdentity?: ClientIdentityMetadata;
   } | null>(null);
   const [busy, setBusy] = useState<BusyAction>(null);
+  const [prefilled, setPrefilled] = useState(false);
+  const [prefillAuthUnavailable, setPrefillAuthUnavailable] =
+    useState<ConnectionLinkAuthKind | null>(null);
+  const [pendingLink, setPendingLink] = useState<ConnectionLinkRequest | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const oidcVerifierAvailable = isOidcSignatureVerificationAvailable();
+  const authCapabilities = { web: Platform.OS === 'web', oidcVerifierAvailable };
+  const privacy = useAppPrivacy();
+  const presentation = profileSheetPresentation({
+    appActive: privacy.appActive,
+    locked: privacy.locked,
+    externalFlowInFlight: busy === 'revoke'
+      || (busy === 'test' && (authKind === 'oidc' || authKind === 'mutual-tls')),
+  });
+  const intake = useRef(INITIAL_CONNECTION_LINK_INTAKE);
+  const latestTestResult = useRef(testResult);
+  const latestDiscard = useRef(discardConnectionProfileTest);
+  const wasVisible = useRef(visible);
+
+  useEffect(() => {
+    latestTestResult.current = testResult;
+  }, [testResult]);
+
+  useEffect(() => {
+    latestDiscard.current = discardConnectionProfileTest;
+  }, [discardConnectionProfileTest]);
 
   function queueTestDiscard(preparationId: string) {
+    if (latestTestResult.current?.preparationId === preparationId) {
+      latestTestResult.current = null;
+    }
     pendingDiscard.current = pendingDiscard.current
       .then(() => discardConnectionProfileTest(preparationId))
       .catch(() => undefined);
   }
+
+  function dispatchIntake(event: ConnectionLinkIntakeEvent) {
+    const previousPending = intake.current.pending;
+    const transition = reduceConnectionLinkIntake(intake.current, event);
+    intake.current = transition.state;
+    setPendingLink(transition.state.pending);
+    if (transition.state.pending && transition.state.pending !== previousPending) {
+      AccessibilityInfo.announceForAccessibility(t('profiles.pendingLinkTitle'));
+    }
+    if (transition.apply) applyPrefill(transition.apply.prefill);
+  }
+
+  // A connect link opens the add-profile form already filled in. Every field
+  // stays editable, the connection test remains mandatory before Save, and the
+  // link carries no secret, so nothing is stored without an explicit
+  // confirmation. Only reached from the list screen with nothing in flight, or
+  // after the person explicitly chose to replace the open form.
+  function applyPrefill(prefill: ConnectionProfilePrefill) {
+    invalidateTest();
+    const authAvailable = isProfileAuthKindAvailable(prefill.authKind, authCapabilities);
+    setEditing(null);
+    setDisplayName(prefill.displayName ?? '');
+    setServerUrl(prefill.serverUrl);
+    setAuthKind(authAvailable ? prefill.authKind : 'token');
+    setPrefillAuthUnavailable(authAvailable ? null : prefill.authKind);
+    setToken('');
+    setUsername('');
+    setPassword('');
+    setOtpCode('');
+    setOtpRequired(false);
+    setOidcIssuer(prefill.issuer ?? '');
+    setOidcClientId(prefill.clientId ?? '');
+    setOidcScopes(prefill.scopes?.length ? prefill.scopes.join(' ') : 'openid profile email');
+    setHeaders(emptyHeaders());
+    setPrefilled(true);
+    setScreen('form');
+    animateLayout();
+    AccessibilityInfo.announceForAccessibility(
+      `${t('profiles.verifyTargetTitle')}. ${t(prefill.authKind === 'oidc' && authAvailable
+        ? 'profiles.verifyTargetBodyOidc'
+        : 'profiles.verifyTargetBody')}`,
+    );
+  }
+
+  /**
+   * Releases everything tied to the open sheet: an in-flight test, a prepared
+   * but unsaved test, typed secrets, and a pending link. Runs when the sheet
+   * is dismissed and when its owner hides it any other way.
+   */
+  function releaseSheetState() {
+    testController.current?.abort();
+    testController.current = null;
+    // The aborted test no longer owns the controller, so its `finally` will
+    // not clear the busy flag; clear it here or the next open stays disabled.
+    setBusy((current) => (current === 'test' ? null : current));
+    const prepared = latestTestResult.current?.preparationId;
+    if (prepared) queueTestDiscard(prepared);
+    setScreen('list');
+    setEditing(null);
+    setTestResult(null);
+    setToken('');
+    setPassword('');
+    setOtpCode('');
+    setHeaders(emptyHeaders());
+    setError(null);
+    setPrefilled(false);
+    setPrefillAuthUnavailable(null);
+    dispatchIntake({ type: 'closed' });
+  }
+
+  // Effect events read the current screen and busy state without making the
+  // effects below re-run, and therefore re-deliver a request, on every change.
+  const onLinkArrival = useEffectEvent((request: ConnectionLinkRequest) => dispatchIntake({
+    type: 'arrived',
+    request,
+    activity: { screen, busy: busy !== null },
+  }));
+  const onVisibilityLost = useEffectEvent(() => releaseSheetState());
+
+  useEffect(() => {
+    if (!visible || !connectRequest) return;
+    onLinkArrival(connectRequest);
+  }, [connectRequest, visible]);
+
+  // The owner normally hides the sheet through onDismiss, which already
+  // released its state. Any other hide path must not strand a prepared test.
+  useEffect(() => {
+    if (wasVisible.current && !visible) onVisibilityLost();
+    wasVisible.current = visible;
+  }, [visible]);
+
+  useEffect(() => {
+    const controller = testController;
+    const prepared = latestTestResult;
+    const discard = latestDiscard;
+    return () => {
+      controller.current?.abort();
+      const preparationId = prepared.current?.preparationId;
+      if (preparationId) void discard.current(preparationId).catch(() => undefined);
+    };
+  }, []);
 
   function invalidateTest() {
     testController.current?.abort();
@@ -131,6 +282,8 @@ export function ProfileManagerSheet({ visible, onDismiss }: {
   }
 
   function startAdd() {
+    setPrefilled(false);
+    setPrefillAuthUnavailable(null);
     setEditing(null);
     setDisplayName('');
     setServerUrl('');
@@ -152,6 +305,8 @@ export function ProfileManagerSheet({ visible, onDismiss }: {
   }
 
   function startEdit(profile: ConnectionProfile) {
+    setPrefilled(false);
+    setPrefillAuthUnavailable(null);
     setEditing(profile);
     setDisplayName(profile.displayName);
     setServerUrl(profile.serverUrl);
@@ -182,6 +337,8 @@ export function ProfileManagerSheet({ visible, onDismiss }: {
     testController.current = null;
     setScreen('list');
     setEditing(null);
+    setPrefilled(false);
+    setPrefillAuthUnavailable(null);
     setToken('');
     setPassword('');
     setOtpCode('');
@@ -433,27 +590,35 @@ export function ProfileManagerSheet({ visible, onDismiss }: {
   return (
     <KeyboardSheet
       accessibilityLabel={t('profiles.managerLabel')}
+      covered={presentation === 'covered'}
       maxHeight="94%"
       onDismiss={() => {
-        testController.current?.abort();
-        if (testResult?.preparationId) {
-          queueTestDiscard(testResult.preparationId);
-        }
-        setScreen('list');
-        setEditing(null);
-        setTestResult(null);
-        setError(null);
+        releaseSheetState();
         onDismiss();
       }}
       ref={sheetRef}
       subtitle={subtitle}
       title={title}
-      visible={visible}>
+      visible={visible && presentation !== 'hidden'}>
       {screen === 'list' ? (
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
+          {pendingLink && (
+            <PendingLinkPrompt
+              body={t('profiles.pendingLinkBodyList', {
+                server: pendingLink.prefill.serverUrl,
+              })}
+              busy={isBusy}
+              busyText={t('profiles.pendingLinkBusy')}
+              ignoreLabel={t('profiles.pendingLinkIgnore')}
+              onIgnore={() => dispatchIntake({ type: 'keep' })}
+              onUse={() => dispatchIntake({ type: 'replace', activity: { screen, busy: isBusy } })}
+              title={t('profiles.pendingLinkTitle')}
+              useLabel={t('profiles.pendingLinkUse')}
+            />
+          )}
           {Platform.OS === 'web' && (
             <Callout icon={AlertTriangle} text={t('profiles.webLimit')} tone="warning" />
           )}
@@ -524,6 +689,40 @@ export function ProfileManagerSheet({ visible, onDismiss }: {
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
+          {pendingLink && (
+            <PendingLinkPrompt
+              body={t('profiles.pendingLinkBodyForm', {
+                server: pendingLink.prefill.serverUrl,
+              })}
+              busy={isBusy}
+              busyText={t('profiles.pendingLinkBusy')}
+              ignoreLabel={t('profiles.pendingLinkIgnore')}
+              onIgnore={() => dispatchIntake({ type: 'keep' })}
+              onUse={() => dispatchIntake({ type: 'replace', activity: { screen, busy: isBusy } })}
+              title={t('profiles.pendingLinkTitle')}
+              useLabel={t('profiles.pendingLinkUse')}
+            />
+          )}
+          {prefilled && (
+            <LinkTargetCard
+              body={t(authKind === 'oidc' ? 'profiles.verifyTargetBodyOidc' : 'profiles.verifyTargetBody')}
+              footnote={t('profiles.prefilledFromLink')}
+              issuer={authKind === 'oidc' ? oidcIssuer.trim() : ''}
+              issuerLabel={t('profiles.verifyIssuer')}
+              server={serverUrl.trim()}
+              serverLabel={t('profiles.verifyServer')}
+              title={t('profiles.verifyTargetTitle')}
+            />
+          )}
+          {prefillAuthUnavailable && (
+            <Callout
+              icon={AlertTriangle}
+              text={t('profiles.linkAuthUnavailable', {
+                method: t(`profiles.auth.${prefillAuthUnavailable}` as TranslationKey),
+              })}
+              tone="warning"
+            />
+          )}
           <Field
             autoCapitalize="words"
             label={t('profiles.name')}
@@ -544,8 +743,7 @@ export function ProfileManagerSheet({ visible, onDismiss }: {
           <Text style={styles.fieldLabel}>{t('profiles.authMethod')}</Text>
           <View accessibilityRole="radiogroup" style={styles.authOptions}>
             {AUTH_OPTIONS.map(({ kind, icon: Icon }) => {
-              const disabled = (Platform.OS === 'web' && kind !== 'token')
-                || (kind === 'oidc' && !oidcVerifierAvailable);
+              const disabled = !isProfileAuthKindAvailable(kind, authCapabilities);
               const selected = authKind === kind;
               return (
                 <Pressable
@@ -777,6 +975,91 @@ function Field({ label, ...props }: {
   );
 }
 
+function LinkTargetCard({
+  body,
+  footnote,
+  issuer,
+  issuerLabel,
+  server,
+  serverLabel,
+  title,
+}: {
+  body: string;
+  footnote: string;
+  issuer: string;
+  issuerLabel: string;
+  server: string;
+  serverLabel: string;
+  title: string;
+}) {
+  return (
+    <View accessibilityLiveRegion="polite" style={styles.linkCard}>
+      <View style={styles.linkCardHeading}>
+        <Shield color={palette.ink} size={17} />
+        <Text accessibilityRole="header" style={styles.linkCardTitle}>{title}</Text>
+      </View>
+      <Text style={styles.linkCardBody}>{body}</Text>
+      {!!server && (
+        <View accessible accessibilityLabel={`${serverLabel}: ${server}`} style={styles.linkTarget}>
+          <Text style={styles.linkTargetLabel}>{serverLabel}</Text>
+          <Text selectable style={styles.linkTargetValue}>{server}</Text>
+        </View>
+      )}
+      {!!issuer && (
+        <View accessible accessibilityLabel={`${issuerLabel}: ${issuer}`} style={styles.linkTarget}>
+          <Text style={styles.linkTargetLabel}>{issuerLabel}</Text>
+          <Text selectable style={styles.linkTargetValue}>{issuer}</Text>
+        </View>
+      )}
+      <Text style={styles.linkCardFootnote}>{footnote}</Text>
+    </View>
+  );
+}
+
+function PendingLinkPrompt({
+  body,
+  busy,
+  busyText,
+  ignoreLabel,
+  onIgnore,
+  onUse,
+  title,
+  useLabel,
+}: {
+  body: string;
+  busy: boolean;
+  busyText: string;
+  ignoreLabel: string;
+  onIgnore: () => void;
+  onUse: () => void;
+  title: string;
+  useLabel: string;
+}) {
+  return (
+    <View accessibilityLiveRegion="polite" style={styles.pendingLink}>
+      <View style={styles.linkCardHeading}>
+        <Link2 color={palette.ink} size={17} />
+        <Text accessibilityRole="header" style={styles.linkCardTitle}>{title}</Text>
+      </View>
+      <Text style={styles.linkCardBody}>{body}</Text>
+      {busy && <Text style={styles.linkCardFootnote}>{busyText}</Text>}
+      <View style={styles.pendingLinkActions}>
+        <Pressable accessibilityRole="button" onPress={onIgnore} style={styles.cancelButton}>
+          <Text style={styles.cancelButtonText}>{ignoreLabel}</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: busy }}
+          disabled={busy}
+          onPress={onUse}
+          style={[styles.testButton, busy && styles.disabled]}>
+          <Text style={styles.testButtonText}>{useLabel}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 function Callout({ icon: Icon, text, tone }: {
   icon: typeof AlertTriangle;
   text: string;
@@ -843,6 +1126,16 @@ const styles = createThemedStyleSheet({
   testResultTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 11, fontWeight: '900' },
   testResultText: { color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 9, lineHeight: 14, marginTop: 2 },
   formActions: { flexDirection: 'row', gap: 8, marginTop: 16 },
+  linkCard: { gap: 6, padding: 13, borderRadius: radii.sm, borderWidth: 1, borderColor: palette.lineStrong, backgroundColor: palette.paper, marginBottom: 4 },
+  linkCardHeading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  linkCardTitle: { flex: 1, color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '900' },
+  linkCardBody: { color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 12, lineHeight: 17 },
+  linkCardFootnote: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, lineHeight: 16 },
+  linkTarget: { gap: 2, paddingVertical: 8, paddingHorizontal: 10, borderRadius: radii.sm, backgroundColor: palette.canvas },
+  linkTargetLabel: { color: palette.muted, fontFamily: fonts.sans, fontSize: 10, fontWeight: '900', letterSpacing: 0.6 },
+  linkTargetValue: { color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '700', lineHeight: 18 },
+  pendingLink: { gap: 6, padding: 13, borderRadius: radii.sm, borderWidth: 1, borderColor: palette.lineStrong, backgroundColor: palette.limeSurface, marginBottom: 10 },
+  pendingLinkActions: { flexDirection: 'row', gap: 8, marginTop: 6 },
   cancelButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, borderRadius: radii.sm, backgroundColor: palette.paper },
   cancelButtonText: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, fontWeight: '800' },
   testButton: { flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: radii.sm, backgroundColor: palette.mint },

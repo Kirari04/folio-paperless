@@ -12,6 +12,7 @@ import android.app.appsearch.RemoveByDocumentIdRequest
 import android.app.appsearch.SearchSpec
 import android.app.appsearch.SetSchemaRequest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.util.Base64
@@ -184,6 +185,25 @@ class FolioPlatformModule : Module() {
     Name("FolioPlatform")
 
     Events("onShortcut")
+
+    Function("hasGooglePlayServices") {
+      val context = requireNotNull(appContext.reactContext)
+      try {
+        context.packageManager.getApplicationInfo("com.google.android.gms", 0).enabled
+      } catch (_: PackageManager.NameNotFoundException) {
+        false
+      }
+    }
+
+    AsyncFunction("editScanPageAsync") { uri: String, corners: List<Double>, turns: Int ->
+      val context = requireNotNull(appContext.reactContext)
+      FolioScanFiles(context.cacheDir).editPage(uri, corners, turns)
+    }
+
+    AsyncFunction("createScanPdfAsync") { uris: List<String> ->
+      val context = requireNotNull(appContext.reactContext)
+      FolioScanFiles(context.cacheDir).createPdf(uris)
+    }
 
     AsyncFunction("getCapabilitiesAsync") {
       val reason = unsupportedReason()

@@ -179,6 +179,26 @@ test('deferred routes are bounded, expire, deduplicate, and revoke by profile', 
   assert.equal(queue.pending().length, 0);
 });
 
+test('cold scan links wait for local credentials and still require authentication', async () => {
+  assert.match(externalRoutingGatewaySource, /bootstrap: isBootstrapping \|\| restoringCredentials \? 'pending'/);
+  assert.match(appContextSource, /setRestoringCredentials\(true\);\s*setIsBootstrapping\(false\)/);
+  assert.match(appContextSource, /publishCredentials\(cachedCredentials, .*\);\s*setRestoringCredentials\(false\)/);
+
+  for (const authenticated of [true, false]) {
+    const runtime = new ExternalRoutingRuntime();
+    runtime.acceptUrl('folio-paperless://scan');
+    assert.deepEqual(await runtime.drain({ ...READY, bootstrap: 'pending', authenticated: false }), [
+      { kind: 'defer', reason: 'bootstrap' },
+    ]);
+    assert.deepEqual(await runtime.drain({ ...READY, authenticated }), [
+      authenticated
+        ? { kind: 'navigate', target: { pathname: '/scan' } }
+        : { kind: 'fallback', target: { pathname: '/' }, reason: 'authentication-required' },
+    ]);
+    assert.equal(runtime.pending().length, 0);
+  }
+});
+
 test('routing runtime retains cold-start routes through bootstrap and unlock', async () => {
   let now = 100;
   const runtime = new ExternalRoutingRuntime(
@@ -603,9 +623,23 @@ test('config plugin emits three matching native shortcuts', () => {
 test('config plugin supplies Android defaults for every cross-platform locale key', () => {
   const defaults = platformPlugin.createAndroidLocaleFallbackStringsXml();
   const shortcuts = platformPlugin.createAndroidShortcutStringsXml();
-  for (const localePath of ['../assets/locales/en.json', '../assets/locales/de.json']) {
+  const expoManaged = platformPlugin.ANDROID_EXPO_MANAGED_LOCALE_KEYS;
+  // Expo already writes the unqualified app_name default from the config name;
+  // a second default resource would make the Android resource merge fail.
+  assert.deepEqual([...expoManaged], ['app_name']);
+  for (const key of expoManaged) {
+    assert.doesNotMatch(`${defaults}\n${shortcuts}`, new RegExp(`name=["']${key}["']`));
+    assert.equal(Object.hasOwn(platformPlugin.ANDROID_LOCALE_FALLBACKS, key), false);
+  }
+  for (const localePath of [
+    '../assets/locales/en.json',
+    '../assets/locales/de.json',
+    '../assets/locales/fr.json',
+  ]) {
     const locale = JSON.parse(fs.readFileSync(new URL(localePath, import.meta.url), 'utf8'));
+    assert.equal(typeof locale.android.app_name, 'string');
     for (const key of Object.keys(locale.android)) {
+      if (expoManaged.includes(key)) continue;
       assert.match(`${defaults}\n${shortcuts}`, new RegExp(`name=["']${key}["']`));
     }
   }

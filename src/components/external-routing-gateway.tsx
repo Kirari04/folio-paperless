@@ -5,6 +5,13 @@ import { Alert } from 'react-native';
 
 import { useApp } from '@/context/app-context';
 import { useI18n } from '@/context/ui-preferences-context';
+import type { TranslationKey } from '@/i18n/catalogs';
+import {
+  connectionLinkRejectionReason,
+  isConnectionLinkRejectionCode,
+  type ConnectionLinkRejectionReason,
+} from '@/lib/auth/connection-link';
+import { connectionLinkRequests } from '@/lib/auth/connection-link-requests';
 import {
   type DocumentRouteAccess,
   type ExternalNavigationState,
@@ -22,6 +29,15 @@ import { listenForFolioShortcuts } from '@/lib/platform-native-shortcuts';
 import { useRouter } from '@/lib/router';
 import { useLastNotificationResponse } from '@/lib/use-last-notification-response';
 
+const CONNECTION_LINK_REJECTION_MESSAGES: Record<ConnectionLinkRejectionReason, TranslationKey> = {
+  secret: 'routing.connectSecretRejected',
+  'insecure-server': 'routing.connectInsecureServer',
+  'invalid-server': 'routing.connectInvalidServer',
+  'unsupported-auth': 'routing.connectUnsupportedAuth',
+  oidc: 'routing.connectOidcRejected',
+  malformed: 'routing.connectLinkRejected',
+};
+
 export function ExternalRoutingGateway() {
   const router = useRouter();
   const notification = useLastNotificationResponse();
@@ -31,6 +47,7 @@ export function ExternalRoutingGateway() {
     connected,
     documents,
     isBootstrapping,
+    restoringCredentials,
     profiles,
     switchProfile,
   } = useApp();
@@ -46,13 +63,13 @@ export function ExternalRoutingGateway() {
   }, []);
 
   const navigationState = useCallback((): ExternalNavigationState => ({
-    bootstrap: isBootstrapping ? 'pending' : 'ready',
+    bootstrap: isBootstrapping || restoringCredentials ? 'pending' : 'ready',
     profileSelection: promptingProfile.current ? 'pending' : 'ready',
     biometric: 'unlocked',
     authenticated: connected,
     activeProfileId: activeProfile?.id ?? null,
     knownProfileIds: profiles.map((profile) => profile.id),
-  }), [activeProfile?.id, connected, isBootstrapping, profiles]);
+  }), [activeProfile?.id, connected, isBootstrapping, profiles, restoringCredentials]);
 
   const documentAccess = useCallback(async (
     profileId: string,
@@ -117,6 +134,15 @@ export function ExternalRoutingGateway() {
             continue;
           }
 
+          if (decision.kind === 'navigate' && decision.connect) {
+            // The validated prefill is handed to Settings as a one-shot
+            // structured request; only its opaque id travels in navigation.
+            router.navigate({
+              pathname: '/settings',
+              params: { connect: connectionLinkRequests.stage(decision.connect) },
+            });
+            continue;
+          }
           router.navigate(decision.kind === 'fallback' ? '/' : decision.target);
         }
       });
@@ -136,10 +162,21 @@ export function ExternalRoutingGateway() {
       const accepted = runtime.current.acceptUrl(input, 'deep-link');
       if (accepted.accepted) {
         drainExternalRoutes();
-      } else if (accepted.reason === 'invalid-url') {
-        runtime.current.acceptRoute({ kind: 'home', source: 'deep-link' });
-        drainExternalRoutes();
+        return;
       }
+      if (accepted.reason !== 'invalid-url') return;
+      // A refused connection link is explained instead of silently falling back
+      // to Home, because the person has to ask for a corrected link. The alert
+      // never repeats the link, and it leaves any open form untouched.
+      if (isConnectionLinkRejectionCode(accepted.code)) {
+        Alert.alert(
+          t('routing.connectLinkTitle'),
+          t(CONNECTION_LINK_REJECTION_MESSAGES[connectionLinkRejectionReason(accepted.code)]),
+        );
+        return;
+      }
+      runtime.current.acceptRoute({ kind: 'home', source: 'deep-link' });
+      drainExternalRoutes();
     };
 
     // Subscribe first, then synchronously consume the SDK 57 native cache. No
@@ -152,7 +189,7 @@ export function ExternalRoutingGateway() {
     return () => {
       subscription.remove();
     };
-  }, [drainExternalRoutes]);
+  }, [drainExternalRoutes, t]);
 
   useEffect(() => {
     const response = notification;
