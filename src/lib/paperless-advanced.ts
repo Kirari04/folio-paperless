@@ -1004,7 +1004,6 @@ export type PdfMergeCandidateDocument = {
   added?: string;
 };
 
-export const PDF_MERGE_CANDIDATE_LIMIT = 24;
 const PDF_MERGE_RELATED_PERIOD_MS = 90 * 24 * 60 * 60 * 1000;
 
 function foldSearchText(value: string) {
@@ -1020,14 +1019,13 @@ function documentTimestamp(value: string | undefined) {
  * Ranks the PDFs a document can be merged with. Related documents come first (same correspondent,
  * shared tags, same type, created in the same period), then the most recently added ones; an
  * optional query (accent- and case-insensitive, every word must match title, correspondent, type or
- * a tag) narrows the list. The current document is never returned, and the list is capped so a large
- * library does not turn the picker into an endless rail.
+ * a tag) narrows the list. The virtualized picker can reach every match, including older scans.
  */
 export function rankPdfMergeCandidates<T extends PdfMergeCandidateDocument>(
   current: T,
   documents: readonly T[],
   query = '',
-  limit = PDF_MERGE_CANDIDATE_LIMIT,
+  limit = documents.length,
 ): T[] {
   const words = foldSearchText(query).split(/\s+/).filter(Boolean);
   const currentTags = new Set(current.tags ?? []);

@@ -2,7 +2,7 @@ import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
 import { File, Paths } from 'expo-file-system';
 import { Image } from 'expo-image';
 import { Check, FileStack, Search, X } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Text, TextInput, View } from 'react-native';
 
 import { MotionPressable as Pressable } from '@/components/motion';
@@ -40,12 +40,14 @@ export function DocumentPdfMergeSelection({
   const currentId = currentDocument.remoteId!;
   const [selectedIds, setSelectedIds] = useState<number[]>([currentId]);
   const [query, setQuery] = useState('');
+  const rail = useRef<FlatList<DocumentItem>>(null);
   const authorized = useMemo(() => {
     const byId = new Map<number, DocumentItem>();
     for (const document of documents) {
       if (isChangeAuthorizedPdfMergeDocument(document)) byId.set(document.remoteId!, document);
     }
     if (isChangeAuthorizedPdfMergeDocument(currentDocument)) byId.set(currentId, currentDocument);
+    else byId.delete(currentId);
     return byId;
   }, [currentDocument, currentId, documents]);
   const ranked = useMemo(
@@ -69,16 +71,19 @@ export function DocumentPdfMergeSelection({
     const document = authorized.get(id);
     return document ? [document] : [];
   });
-  const candidateIds = useMemo(() => new Set(authorized.keys()), [authorized]);
+  // A narrowed search can otherwise leave the rail scrolled past its first match.
+  useEffect(() => {
+    rail.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [query]);
   const canSubmitMerge = enabled
     && !busy
     && selectedIds.length >= 2
-    && selectedIds.every((documentId) => candidateIds.has(documentId));
+    && selectedIds.every((documentId) => authorized.has(documentId));
   const headers = useMemo(() => paperlessCredentialFileHeaders(credentials), [credentials]);
   const profileKey = credentials.profileId || 'missing-profile';
 
   function toggleDocument(documentId: number) {
-    if (documentId === currentId || !candidateIds.has(documentId)) return;
+    if (documentId === currentId || !authorized.has(documentId)) return;
     setSelectedIds((current) => current.includes(documentId)
       ? current.filter((id) => id !== documentId)
       : [...current, documentId]);
@@ -127,11 +132,15 @@ export function DocumentPdfMergeSelection({
 
       {ranked.length === 0 && (
         <Text style={styles.empty}>
-          {query ? t('paperless3.pageEditorMergeNoMatches') : t('paperless3.pageEditorMergeNoCandidates')}
+          {query.trim() ? t('paperless3.pageEditorMergeNoMatches') : t('paperless3.pageEditorMergeNoCandidates')}
         </Text>
       )}
 
       <FlatList
+        ref={rail}
+        initialNumToRender={4}
+        maxToRenderPerBatch={4}
+        windowSize={3}
         contentContainerStyle={styles.rail}
         data={candidates}
         horizontal

@@ -1969,3 +1969,18 @@ test('a server outage cannot become a cached empty set of capabilities', async (
   await assert.rejects(discoverPaperlessCapabilities(client), /capabilit/i);
   assert.deepEqual(requests.map(({ path }) => path), ['/api/schema/', '/api/ui_settings/']);
 });
+
+test('merge search reaches older matches beyond the first 24 without duplicates or unauthorized files', () => {
+  const current = { remoteId: 1, source: 'remote', status: 'archived', mimeType: 'application/pdf', canEdit: true, title: 'Cover' };
+  const docs = Array.from({ length: 60 }, (_, i) => ({
+    ...current, remoteId: i + 2, title: 'École', tags: ['Zürich'],
+    added: new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
+  }));
+  const library = [current, ...docs, docs[0], { ...docs[0], remoteId: 99, canEdit: false },
+    { ...docs[0], remoteId: 98, status: 'processing' }];
+  const results = rankPdfMergeCandidates(current, library, ' ZURICH   ecole ');
+  assert.equal(results.length, 60);
+  assert.equal(results[0].remoteId, 61);
+  assert.equal(results.at(-1).remoteId, 2);
+  assert.equal(rankPdfMergeCandidates(current, library).length, 60);
+});
