@@ -35,7 +35,7 @@ import { BulkActionSheet, type BulkActionRequest } from '@/components/bulk-actio
 import { ChoiceSheet } from '@/components/choice-sheet';
 import { DemoModeBanner } from '@/components/demo-mode-banner';
 import { LibraryFilterSheet } from '@/components/library-filter-sheet';
-import { LibrarySortSheet } from '@/components/library-sort-sheet';
+import { LibrarySortSheet, librarySortLabel } from '@/components/library-sort-sheet';
 import { MotionPressable as Pressable, hapticFeedback } from '@/components/motion';
 import { DocumentRowContent } from '@/components/document-card';
 import { DocumentThumbnail } from '@/components/document-thumbnail';
@@ -1365,21 +1365,6 @@ type FilterCriterionKey =
 
 type FilterCriterion = { key: FilterCriterionKey; label: string };
 type Translator = (key: TranslationKey, values?: Record<string, string | number>) => string;
-
-const sortTranslationKeys: Record<LibrarySortOrder, TranslationKey> = {
-  'added-desc': 'sort.addedDesc',
-  'added-asc': 'sort.addedAsc',
-  'created-desc': 'sort.createdDesc',
-  'created-asc': 'sort.createdAsc',
-  'title-asc': 'sort.titleAsc',
-  'title-desc': 'sort.titleDesc',
-  'correspondent-asc': 'sort.correspondent',
-  'document-type-asc': 'sort.documentType',
-};
-
-function librarySortLabel(t: Translator, sortOrder: LibrarySortOrder) {
-  return t(sortTranslationKeys[sortOrder]);
-}
 
 function libraryCriteria(
   filters: LibraryFilters,

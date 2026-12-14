@@ -1,6 +1,6 @@
 import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { FlashList } from '@shopify/flash-list';
+import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as DocumentPicker from 'expo-document-picker';
 import { Image } from 'expo-image';
@@ -21,7 +21,6 @@ import {
   ScanLine,
   Server,
   Trash2,
-  WandSparkles,
   X,
   Zap,
   ZapOff,
@@ -209,6 +208,12 @@ export default function ScanScreen() {
   const [captureKind, setCaptureKind] = useState<CaptureKind>('smart');
   const [scanSession, setScanSession] = useState<ScanSession | null>(null);
   const [selectedPage, setSelectedPage] = useState(0);
+  const pageRail = useRef<FlashListRef<ScanPage>>(null);
+  const pageTotal = scanSession?.pages.length ?? 0;
+  useEffect(() => {
+    if (manualMode || pageTotal < 2 || selectedPage >= pageTotal) return;
+    void pageRail.current?.scrollToIndex({ index: selectedPage, viewPosition: 0.5, animated: false });
+  }, [manualMode, pageTotal, selectedPage]);
   const [isLaunchingSmart, setIsLaunchingSmart] = useState(false);
   const [hasGooglePlayServices] = useState(() => androidManualScanner?.hasGooglePlayServices?.());
   const [preferManual, setPreferManual] = useState(hasGooglePlayServices === false);
@@ -625,7 +630,7 @@ export default function ScanScreen() {
           />
         )}
 
-        <View style={[styles.previewStage, editable && styles.manualPreviewStage]}>
+        <View style={styles.previewStage}>
           <Image
             accessibilityLabel={t('scan.previewPage', { page: formatNumber(selectedPage + 1) })}
             contentFit="contain"
@@ -641,31 +646,12 @@ export default function ScanScreen() {
           </View>
         </View>
 
-        <View style={styles.reviewMeta}>
-          <View style={styles.reviewMetaIcon}>
-            {smart ? (
-              <WandSparkles color={palette.accentInk} size={17} />
-            ) : (
-              <Camera color={palette.accentInk} size={17} />
-            )}
-          </View>
-          <View style={styles.reviewMetaCopy}>
-            <Text style={styles.reviewMetaTitle}>
-              {smart ? t('scan.readyPaperless') : t('scan.readyUpload')}
-            </Text>
-            <Text style={styles.reviewMetaText}>
-              {smart
-                ? t('scan.smartHandled')
-                : t(editable ? 'scan.manualPdfHint' : 'scan.manualHint')}
-            </Text>
-          </View>
-        </View>
-
         {editable && source && (
           <View style={styles.pageActions}>
             <Pressable accessibilityLabel={t('scan.adjustCorners')} disabled={reviewBusy}
               onPress={() => { setScanError(null); setCropOpen(true); }} style={styles.pageAction}>
               <Crop color={palette.ink} size={20} />
+              <Text style={styles.pageActionText}>{t('scan.cropShort')}</Text>
             </Pressable>
             <Pressable accessibilityLabel={t('scan.rotatePage')} disabled={reviewBusy}
               onPress={() => void editPage(source.corners ?? FULL_SCAN_PAGE, ((source.turns ?? 0) + 1) % 4)}
@@ -673,28 +659,34 @@ export default function ScanScreen() {
               {isEditingPage && !cropOpen
                 ? <ActivityIndicator color={palette.ink} size="small" />
                 : <RotateCw color={palette.ink} size={20} />}
+              <Text style={styles.pageActionText}>{t('scan.rotateShort')}</Text>
             </Pressable>
             {pageCount > 1 && (
               <>
                 <Pressable accessibilityLabel={t('scan.movePageEarlier')} disabled={reviewBusy || selectedPage === 0}
-                  onPress={() => movePage(-1)} style={styles.pageAction}>
+                  onPress={() => movePage(-1)} style={[styles.pageAction, selectedPage === 0 && styles.disabledButton]}>
                   <ArrowLeft color={selectedPage === 0 ? palette.muted : palette.ink} size={20} />
+                  <Text style={styles.pageActionText}>{t('scan.earlierShort')}</Text>
                 </Pressable>
                 <Pressable accessibilityLabel={t('scan.movePageLater')} disabled={reviewBusy || selectedPage === pageCount - 1}
-                  onPress={() => movePage(1)} style={styles.pageAction}>
+                  onPress={() => movePage(1)} style={[styles.pageAction, selectedPage === pageCount - 1 && styles.disabledButton]}>
                   <ArrowRight color={selectedPage === pageCount - 1 ? palette.muted : palette.ink} size={20} />
+                  <Text style={styles.pageActionText}>{t('scan.laterShort')}</Text>
                 </Pressable>
               </>
             )}
             <Pressable accessibilityLabel={t('scan.removePage')} disabled={reviewBusy}
               onPress={removePage} style={styles.pageAction}>
-              <Trash2 color={palette.ink} size={19} />
+              <Trash2 color={palette.danger} size={19} />
+              <Text style={[styles.pageActionText, styles.removeText]}>{t('common.remove')}</Text>
             </Pressable>
           </View>
         )}
 
         {pageCount > 1 && (
           <FlashList
+            ref={pageRail}
+            initialScrollIndex={selectedPage}
             contentContainerStyle={styles.thumbnailContent}
             data={scanSession.pages}
             drawDistance={180}
@@ -1516,40 +1508,39 @@ const styles = createThemedStyleSheet({
     backgroundColor: palette.canvas,
   },
   reviewHeader: {
-    height: 64,
+    minHeight: 64,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 18,
   },
   reviewHeading: {
+    flex: 1,
     alignItems: 'center',
   },
   reviewTitle: {
     color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 15,
-    fontWeight: '900',
+    fontSize: 19,
+    fontWeight: '600',
   },
   reviewSubtitle: {
+    textAlign: 'center',
     marginTop: 2,
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '600',
   },
   previewStage: {
     flex: 1,
-    minHeight: 240,
+    minHeight: 48,
     marginHorizontal: 18,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
     borderRadius: radii.lg,
     backgroundColor: palette.accentInk,
-  },
-  manualPreviewStage: {
-    minHeight: 100,
   },
   previewImage: {
     width: '100%',
@@ -1568,39 +1559,8 @@ const styles = createThemedStyleSheet({
   pageBadgeText: {
     color: palette.onDark,
     fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '900',
-  },
-  reviewMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
-    marginHorizontal: 20,
-    paddingTop: 15,
-  },
-  reviewMetaIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: palette.lime,
-  },
-  reviewMetaCopy: {
-    flex: 1,
-  },
-  reviewMetaTitle: {
-    color: palette.ink,
-    fontFamily: fonts.sans,
     fontSize: 12,
-    fontWeight: '900',
-  },
-  reviewMetaText: {
-    marginTop: 2,
-    color: palette.muted,
-    fontFamily: fonts.sans,
-    fontSize: 10,
-    lineHeight: 15,
+    fontWeight: '600',
   },
   thumbnailRail: {
     flexGrow: 0,
@@ -1648,7 +1608,7 @@ const styles = createThemedStyleSheet({
     color: palette.onDark,
     fontFamily: fonts.sans,
     fontSize: 9,
-    fontWeight: '900',
+    fontWeight: '600',
   },
   thumbnailNumberTextSelected: {
     color: palette.accentInk,
@@ -1684,7 +1644,7 @@ const styles = createThemedStyleSheet({
     color: palette.ink,
     fontFamily: fonts.sans,
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   inlineErrorText: {
     color: palette.ink,
@@ -1695,27 +1655,20 @@ const styles = createThemedStyleSheet({
     marginTop: 3,
   },
   reviewActions: {
-    minHeight: 88,
+    minHeight: 74,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     paddingHorizontal: 18,
   },
   pageActions: {
-    flexDirection: 'row',
-    gap: 8,
-    marginHorizontal: 18,
-    marginTop: 8,
-    justifyContent: 'center',
+    flexDirection: 'row', marginHorizontal: 12, paddingTop: 9, justifyContent: 'space-evenly',
   },
   pageAction: {
-    minWidth: 44,
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: palette.paper,
-    borderRadius: radii.md,
+    flex: 1, maxWidth: 96, minHeight: 52, gap: 4, alignItems: 'center', justifyContent: 'center',
   },
+  pageActionText: { fontSize: 12, textAlign: 'center', color: palette.inkSoft, fontWeight: '500' },
+  removeText: { color: palette.danger },
   addPageButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1728,7 +1681,7 @@ const styles = createThemedStyleSheet({
     borderRadius: radii.md,
   },
   rescanButton: {
-    height: 56,
+    minHeight: 50,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1738,26 +1691,28 @@ const styles = createThemedStyleSheet({
     backgroundColor: palette.canvas,
   },
   rescanText: {
+    flexShrink: 1,
     color: palette.ink,
     fontFamily: fonts.sans,
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   uploadButton: {
     flex: 1,
-    height: 56,
+    minHeight: 50,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     borderRadius: radii.md,
     backgroundColor: palette.lime,
-    ...shadows.card,
   },
   uploadButtonText: {
+    flexShrink: 1,
+    textAlign: 'center',
     color: palette.accentInk,
     fontFamily: fonts.sans,
-    fontSize: 13,
-    fontWeight: '900',
+    fontSize: 15,
+    fontWeight: '600',
   },
 });

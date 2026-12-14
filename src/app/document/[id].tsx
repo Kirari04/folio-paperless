@@ -1,6 +1,5 @@
 import { Image } from 'expo-image';
 import {
-  ArrowLeft,
   CalendarDays,
   Check,
   ChevronRight,
@@ -29,10 +28,12 @@ import {
   Share,
   Text,
   View,
-  type ColorValue,
+  ScrollView,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ScreenHeader } from '@/components/screen-header';
+import { KeyboardSheet } from '@/components/keyboard-sheet';
 import { AppShell } from '@/components/app-shell';
 import { ChoiceSheet } from '@/components/choice-sheet';
 import { DocumentDeepSections } from '@/components/document-deep-sections';
@@ -51,7 +52,7 @@ import {
   hapticFeedback,
   useReducedMotion,
 } from '@/components/motion';
-import { createThemedStyleSheet, fonts, maxContentWidth, palette, radii, shadows, useThemedStyles, resolveThemedPalette } from '@/constants/theme';
+import { createThemedStyleSheet, fonts, palette, radii, shadows, useThemedStyles, resolveThemedPalette } from '@/constants/theme';
 import { useApp, useDocumentDetail } from '@/context/app-context';
 import { useI18n } from '@/i18n';
 import { presentRuntimeError, presentRuntimeMessage } from '@/i18n/error-presentation';
@@ -123,7 +124,6 @@ function ProfileBoundDocumentDetailScreen({
   const { colorScheme, formatDocumentDate, formatFileSize, formatNumber, t } = useI18n();
   const styles = useThemedStyles(themedStyles, colorScheme);
   const reducedMotion = useReducedMotion();
-  const insets = useSafeAreaInsets();
   const {
     documents,
     tasks,
@@ -615,18 +615,11 @@ function ProfileBoundDocumentDetailScreen({
     return (
       <Animated.View style={[styles.root, { opacity: screenOpacity }]}>
         <SafeAreaView edges={['top']} style={styles.safe}>
-          <View style={styles.header}>
-            <Pressable
-              accessibilityLabel={t('detail.goBack')}
-              onPress={closeDocument}
-              style={styles.headerButton}>
-              <ArrowLeft color={palette.ink} size={21} />
-            </Pressable>
-            <Text style={styles.headerTitle}>
-              {processingFailed ? t('detail.processingIssue') : t('detail.processing')}
-            </Text>
-            <View style={styles.headerSpacer} />
-          </View>
+          <ScreenHeader
+            title={processingFailed ? t('detail.processingIssue') : t('detail.processing')}
+            backLabel={t('detail.goBack')}
+            onBack={closeDocument}
+          />
         </SafeAreaView>
 
         <AppShell contentStyle={styles.processingContent} safeTop={false} showNav={false}>
@@ -773,16 +766,7 @@ function ProfileBoundDocumentDetailScreen({
   return (
     <Animated.View style={[styles.root, { opacity: screenOpacity }]}>
       <SafeAreaView edges={['top']} style={styles.safe}>
-        <View style={styles.header}>
-          <Pressable
-            accessibilityLabel={t('detail.goBack')}
-            onPress={closeDocument}
-            style={styles.headerButton}>
-            <ArrowLeft color={palette.ink} size={21} />
-          </Pressable>
-          <Text pointerEvents="none" style={[styles.headerTitle, styles.headerTitleCentered]}>
-            {t('detail.document')}
-          </Text>
+        <ScreenHeader title={t('detail.document')} backLabel={t('detail.goBack')} onBack={closeDocument}>
           <View style={styles.headerActions}>
             <Pressable
               accessibilityHint={t('detail.refreshHint')}
@@ -796,51 +780,57 @@ function ProfileBoundDocumentDetailScreen({
                 <RefreshCw color={palette.ink} size={20} />
               )}
             </Pressable>
-            <Pressable
+            {!!document.remoteId && <Pressable
               accessibilityLabel={t('detail.moreActions')}
               onPress={() => setMoreOpen((open) => !open)}
               style={styles.headerButton}>
               <MoreHorizontal color={palette.ink} size={22} />
-            </Pressable>
+            </Pressable>}
           </View>
-        </View>
+        </ScreenHeader>
       </SafeAreaView>
 
-      {moreOpen && (
-        <View style={[styles.moreMenu, { top: insets.top + 51 }]}>
-          <Pressable
-            disabled={!document.remoteId}
-            onPress={() => {
-              setMoreOpen(false);
-              setFileActionsOpen(true);
-            }}
-            style={styles.moreAction}>
-            <FolderArchive color={palette.ink} size={17} />
-            <View style={styles.moreCopy}>
-              <Text style={styles.moreLabel}>{t('detail.fileOptions')}</Text>
-              <Text style={styles.moreMeta}>{t('detail.fileOptionsCopy')}</Text>
-            </View>
-          </Pressable>
-          <Pressable disabled={!document.remoteId} onPress={reprocess} style={styles.moreAction}>
-            <RefreshCw color={palette.ink} size={17} />
-            <View style={styles.moreCopy}>
-              <Text style={styles.moreLabel}>{t('detail.reprocess')}</Text>
-              <Text style={styles.moreMeta}>{t('detail.reprocessCopy')}</Text>
-            </View>
-          </Pressable>
-          <Pressable
-            disabled={!document.remoteId}
-            onPress={() => {
-              setMoreOpen(false);
-              setPaperlessToolsOpen(true);
-            }}
-            style={styles.moreAction}>
-            <Sparkles color={palette.ink} size={17} />
-            <View style={styles.moreCopy}>
-              <Text style={styles.moreLabel}>{t('detail.paperlessTools')}</Text>
-              <Text style={styles.moreMeta}>{t('detail.paperlessToolsCopy')}</Text>
-            </View>
-          </Pressable>
+      <KeyboardSheet
+        accessibilityLabel={t('detail.moreActions')}
+        title={t('detail.moreActions')}
+        visible={moreOpen && !!document.remoteId}
+        onDismiss={() => setMoreOpen(false)}>
+        <ScrollView contentContainerStyle={styles.moreMenu}>
+          {!!document.remoteId && (
+            <>
+              <Pressable
+                onPress={() => {
+                  setMoreOpen(false);
+                  setFileActionsOpen(true);
+                }}
+                style={styles.moreAction}>
+                <FolderArchive color={palette.ink} size={17} />
+                <View style={styles.moreCopy}>
+                  <Text style={styles.moreLabel}>{t('detail.fileOptions')}</Text>
+                  <Text style={styles.moreMeta}>{t('detail.fileOptionsCopy')}</Text>
+                </View>
+              </Pressable>
+              {document.canEdit !== false && <Pressable onPress={reprocess} style={styles.moreAction}>
+                <RefreshCw color={palette.ink} size={17} />
+                <View style={styles.moreCopy}>
+                  <Text style={styles.moreLabel}>{t('detail.reprocess')}</Text>
+                  <Text style={styles.moreMeta}>{t('detail.reprocessCopy')}</Text>
+                </View>
+              </Pressable>}
+              <Pressable
+                onPress={() => {
+                  setMoreOpen(false);
+                  setPaperlessToolsOpen(true);
+                }}
+                style={styles.moreAction}>
+                <Sparkles color={palette.ink} size={17} />
+                <View style={styles.moreCopy}>
+                  <Text style={styles.moreLabel}>{t('detail.paperlessTools')}</Text>
+                  <Text style={styles.moreMeta}>{t('detail.paperlessToolsCopy')}</Text>
+                </View>
+              </Pressable>
+            </>
+          )}
           <Pressable onPress={confirmDelete} style={styles.moreAction}>
             <Trash2 color={palette.danger} size={17} />
             <View style={styles.moreCopy}>
@@ -848,8 +838,8 @@ function ProfileBoundDocumentDetailScreen({
               <Text style={styles.moreMeta}>{t('detail.deleteCopy')}</Text>
             </View>
           </Pressable>
-        </View>
-      )}
+        </ScrollView>
+      </KeyboardSheet>
 
       <AppShell
         contentStyle={styles.content}
@@ -858,7 +848,7 @@ function ProfileBoundDocumentDetailScreen({
         safeTop={false}
         showNav={false}>
         <View style={styles.titleBlock}>
-          <Text style={styles.overline}>{document.documentType.toUpperCase()}</Text>
+          <Text style={styles.overline}>{document.documentType}</Text>
           <Pressable
             accessibilityHint={t('detail.titleEditorHint')}
             disabled={document.canEdit === false}
@@ -927,19 +917,17 @@ function ProfileBoundDocumentDetailScreen({
               loading={busyAction === 'share'}
               onPress={() => void shareDocument()}
             />
-            <DocumentAction
-              disabled={!document.remoteId}
+            {!!document.remoteId && <DocumentAction
               icon={Download}
               label={t('detail.download')}
               loading={busyAction === 'download'}
               onPress={() => void downloadDocument()}
-            />
-            <DocumentAction
-              disabled={document.canEdit === false}
+            />}
+            {document.canEdit !== false && <DocumentAction
               icon={Edit3}
               label={t('detail.editTitle')}
               onPress={() => setEditing(true)}
-            />
+            />}
           </View>
         </View>
 
@@ -965,21 +953,18 @@ function ProfileBoundDocumentDetailScreen({
               label={t('detail.correspondent')}
               onPress={document.canEdit === false ? undefined : () => setPicker('correspondent')}
               value={document.correspondent}
-              color={palette.sky}
             />
             <DetailRow
               icon={FileText}
               label={t('detail.documentType')}
               onPress={document.canEdit === false ? undefined : () => setPicker('documentType')}
               value={document.documentType}
-              color={palette.apricot}
             />
             <DetailRow
               icon={CalendarDays}
               label={t('detail.created')}
               onPress={document.canEdit === false ? undefined : () => setEditingDate(true)}
               value={created}
-              color={palette.lavender}
             />
             <DetailRow
               icon={FolderArchive}
@@ -990,26 +975,15 @@ function ProfileBoundDocumentDetailScreen({
                   : document.fileSize,
                 count: formatNumber(document.pageCount),
               })}
-              color={palette.mint}
             />
           </View>
         </View>
-
-        <DocumentDeepSections
-          document={document}
-          onSelectVersion={(versionId) => {
-            setPreviewFailed(false);
-            setSelectedVersionId(versionId);
-          }}
-          onToast={showToast}
-          selectedVersionId={selectedVersionId}
-        />
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>{t('detail.tags')}</Text>
           <View style={styles.tagCard}>
             <View style={styles.tagIcon}>
-              <Tag color={palette.accentInk} size={18} />
+              <Tag color={palette.muted} size={18} />
             </View>
             <View style={styles.tags}>
               {document.tags.map((tag, index) => {
@@ -1031,6 +1005,16 @@ function ProfileBoundDocumentDetailScreen({
             </View>
           </View>
         </View>
+
+        <DocumentDeepSections
+          document={document}
+          onSelectVersion={(versionId) => {
+            setPreviewFailed(false);
+            setSelectedVersionId(versionId);
+          }}
+          onToast={showToast}
+          selectedVersionId={selectedVersionId}
+        />
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>{t('detail.extractedText')}</Text>
@@ -1256,13 +1240,11 @@ function DetailRow({
   icon: Icon,
   label,
   value,
-  color,
   onPress,
 }: {
   icon: ActionIcon;
   label: string;
   value: string;
-  color: ColorValue;
   onPress?: () => void;
 }) {
   const { colorScheme } = useI18n();
@@ -1270,8 +1252,8 @@ function DetailRow({
   const colors = resolveThemedPalette(colorScheme);
   return (
     <Pressable disabled={!onPress} onPress={onPress} style={styles.detailRow}>
-      <View style={[styles.detailIcon, { backgroundColor: color }]}>
-        <Icon color={colors.ink} size={18} />
+      <View style={styles.detailIcon}>
+        <Icon color={colors.muted} size={19} />
       </View>
       <View style={styles.detailCopy}>
         <Text style={styles.detailLabel}>{label}</Text>
@@ -1290,86 +1272,19 @@ const themedStyles = createThemedStyleSheet({
   safe: {
     backgroundColor: palette.canvas,
   },
-  header: {
-    width: '100%',
-    maxWidth: maxContentWidth,
-    alignSelf: 'center',
-    height: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    position: 'relative',
-    paddingHorizontal: 20,
-  },
-  headerButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: palette.paper,
-    borderWidth: 1,
-    borderColor: palette.line,
-  },
-  headerSpacer: {
-    width: 40,
-    height: 40,
-  },
-  headerTitle: {
-    color: palette.ink,
-    fontFamily: fonts.sans,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  headerTitleCentered: {
-    position: 'absolute',
-    left: 112,
-    right: 112,
-    textAlign: 'center',
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  moreMenu: {
-    position: 'absolute',
-    zIndex: 20,
-    top: 51,
-    right: 20,
-    width: 260,
-    padding: 7,
-    borderRadius: radii.md,
-    backgroundColor: palette.paper,
-    ...shadows.lift,
-  },
+  headerButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  headerActions: { flexDirection: 'row', alignItems: 'center' },
+  moreMenu: { paddingBottom: 14 },
   moreAction: {
-    minHeight: 58,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
-    paddingHorizontal: 11,
-    borderRadius: radii.sm,
+    minHeight: 66, flexDirection: 'row', alignItems: 'center', gap: 15,
+    paddingHorizontal: 6, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: palette.line,
   },
   moreCopy: {
     flex: 1,
   },
-  moreLabel: {
-    color: palette.ink,
-    fontFamily: fonts.sans,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  moreDanger: {
-    color: palette.danger,
-  },
-  moreMeta: {
-    color: palette.muted,
-    fontFamily: fonts.sans,
-    fontSize: 10,
-    lineHeight: 14,
-    marginTop: 2,
-  },
+  moreLabel: { color: palette.ink, fontSize: 16, fontWeight: '600' },
+  moreDanger: { color: palette.danger },
+  moreMeta: { color: palette.muted, fontSize: 14, lineHeight: 19, marginTop: 3 },
   content: {
     paddingTop: 6,
   },
@@ -1444,7 +1359,7 @@ const themedStyles = createThemedStyleSheet({
     fontFamily: fonts.sans,
     fontSize: 12,
     lineHeight: 18,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   processingStatusTextError: {
     color: palette.danger,
@@ -1489,7 +1404,7 @@ const themedStyles = createThemedStyleSheet({
     color: palette.accentInk,
     fontFamily: fonts.sans,
     fontSize: 13,
-    fontWeight: '900',
+    fontWeight: '600',
   },
   processingStopTracking: {
     minHeight: 50,
@@ -1507,7 +1422,7 @@ const themedStyles = createThemedStyleSheet({
     color: palette.danger,
     fontFamily: fonts.sans,
     fontSize: 13,
-    fontWeight: '900',
+    fontWeight: '600',
   },
   processingNote: {
     flexDirection: 'row',
@@ -1553,7 +1468,7 @@ const themedStyles = createThemedStyleSheet({
     color: palette.onDark,
     fontFamily: fonts.sans,
     fontSize: 8,
-    fontWeight: '900',
+    fontWeight: '600',
     letterSpacing: 0.5,
   },
   previewExpand: {
@@ -1572,7 +1487,7 @@ const themedStyles = createThemedStyleSheet({
     color: palette.onDark,
     fontFamily: fonts.sans,
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   quickActions: {
     minHeight: 64,
@@ -1599,13 +1514,7 @@ const themedStyles = createThemedStyleSheet({
     marginTop: 8,
     marginBottom: 18,
   },
-  overline: {
-    color: palette.limeDark,
-    fontFamily: fonts.sans,
-    fontSize: 9,
-    fontWeight: '900',
-    letterSpacing: 1,
-  },
+  overline: { color: palette.limeDark, fontSize: 14, fontWeight: '600' },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1658,7 +1567,7 @@ const themedStyles = createThemedStyleSheet({
     color: palette.ink,
     fontFamily: fonts.sans,
     fontSize: 17,
-    fontWeight: '900',
+    fontWeight: '600',
     marginBottom: 11,
   },
   detailGroup: {
@@ -1674,13 +1583,7 @@ const themedStyles = createThemedStyleSheet({
     borderBottomWidth: 1,
     borderColor: palette.line,
   },
-  detailIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  detailIcon: { width: 24, alignItems: 'center', justifyContent: 'center' },
   dateEditRow: {
     minHeight: 65,
     flexDirection: 'row',
@@ -1730,14 +1633,7 @@ const themedStyles = createThemedStyleSheet({
     borderRadius: radii.lg,
     backgroundColor: palette.paper,
   },
-  tagIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: palette.lime,
-  },
+  tagIcon: { width: 24, alignItems: 'center', justifyContent: 'center' },
   tags: {
     flex: 1,
     flexDirection: 'row',
@@ -1790,7 +1686,7 @@ const themedStyles = createThemedStyleSheet({
     color: palette.limeDark,
     fontFamily: fonts.sans,
     fontSize: 9,
-    fontWeight: '900',
+    fontWeight: '600',
     letterSpacing: 0.9,
   },
   ocrText: {
@@ -1804,7 +1700,7 @@ const themedStyles = createThemedStyleSheet({
     color: palette.ink,
     fontFamily: fonts.sans,
     fontSize: 11,
-    fontWeight: '900',
+    fontWeight: '600',
     marginTop: 13,
   },
   fileButton: {
@@ -1821,7 +1717,7 @@ const themedStyles = createThemedStyleSheet({
     color: palette.accentInk,
     fontFamily: fonts.sans,
     fontSize: 13,
-    fontWeight: '900',
+    fontWeight: '600',
   },
   toast: {
     position: 'absolute',
@@ -1871,7 +1767,7 @@ const themedStyles = createThemedStyleSheet({
     color: palette.limeDark,
     fontFamily: fonts.sans,
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '600',
     marginTop: 12,
   },
   pressed: {

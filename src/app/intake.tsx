@@ -1,8 +1,10 @@
-import { Check, ChevronLeft, Copy, Pencil, Plus, RotateCcw, Save, Trash2 } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronRight, Copy, FileText, Pencil, RotateCcw, Save, Trash2 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Keyboard,
+  Platform,
   ScrollView,
   Switch,
   Text,
@@ -11,9 +13,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ChoiceSheet } from '@/components/choice-sheet';
+import { KeyboardSheet } from '@/components/keyboard-sheet';
+import { ScreenHeader } from '@/components/screen-header';
 import { MotionPressable as Pressable, hapticFeedback } from '@/components/motion';
 import { IntakeRejectionList } from '@/components/intake-rejection-list';
-import { createThemedStyleSheet, fonts, palette, radii, shadows } from '@/constants/theme';
+import { createThemedStyleSheet, fonts, palette, radii } from '@/constants/theme';
 import { appSessionStartedAt, useApp } from '@/context/app-context';
 import { useI18n, type TranslationKey } from '@/i18n';
 import { presentRuntimeError } from '@/i18n/error-presentation';
@@ -70,117 +75,60 @@ function optionValue(option?: PaperlessOption): ExplicitValue<PaperlessOption> {
   return option ? { state: 'value', value: option } : { state: 'unset' };
 }
 
-function OptionPicker({
-  disabled,
-  label,
-  options,
-  quickCreate,
-  value,
-  onChange,
-}: {
+type UploadChoiceProps = {
   disabled?: boolean;
   label: string;
   options: PaperlessOption[];
   quickCreate?: (name: string) => Promise<PaperlessOption>;
-  value: ExplicitValue<PaperlessOption>;
-  onChange: (value: ExplicitValue<PaperlessOption>) => void;
-}) {
-  const { t } = useI18n();
+} & (
+  | { multiple?: false; value: ExplicitValue<PaperlessOption>; onChange: (value: ExplicitValue<PaperlessOption>) => void }
+  | { multiple: true; value: ExplicitValue<PaperlessOption[]>; onChange: (value: ExplicitValue<PaperlessOption[]>) => void }
+);
+
+function OptionPicker(props: UploadChoiceProps) {
+  const { disabled, label, options, quickCreate } = props;
+  const { t, formatList } = useI18n();
+  const [open, setOpen] = useState(false);
+  const selected = props.multiple
+    ? props.value.state === 'value' ? props.value.value : []
+    : props.value.state === 'value' ? [props.value.value] : [];
+  const summary = selected.length
+    ? formatList(selected.map((option) => option.pathLabel || option.name))
+    : t('intake.paperlessDecide');
   return (
-    <View style={[styles.fieldBlock, disabled && styles.disabled]}>
-      <Text style={styles.label}>{label}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-        <Pressable
-          accessibilityRole="radio"
-          accessibilityState={{ disabled, selected: value.state === 'unset' }}
-          disabled={disabled}
-          onPress={() => onChange({ state: 'unset' })}
-          style={[styles.chip, value.state === 'unset' && styles.chipSelected]}>
-          <Text style={[styles.chipText, value.state === 'unset' && styles.chipTextSelected]}>
-            {t('intake.paperlessDecide')}
-          </Text>
-        </Pressable>
-        {options.map((option) => {
-          const selected = value.state === 'value' && value.value.id === option.id;
-          return (
-            <Pressable
-              accessibilityRole="radio"
-              accessibilityState={{ disabled, selected }}
-              disabled={disabled}
-              key={option.id}
-              onPress={() => onChange(optionValue(option))}
-              style={[styles.chip, selected && styles.chipSelected]}>
-              <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{option.name}</Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-      {!!quickCreate && !disabled && (
-        <QuickCreateOption
-          label={label}
+    <>
+      <Pressable
+        accessibilityLabel={label}
+        accessibilityValue={{ text: summary }}
+        accessibilityState={{ disabled }}
+        disabled={disabled}
+        onPress={() => { Keyboard.dismiss(); setOpen(true); }}
+        style={styles.picker}>
+        <Text style={styles.pickerLabel}>{label}</Text>
+        <Text numberOfLines={2} style={[styles.pickerValue, !!selected.length && styles.pickerSelected]}>{summary}</Text>
+        {!disabled && <ChevronRight size={17} color={palette.muted} />}
+      </Pressable>
+      {open && !disabled && (
+        <ChoiceSheet
+          visible
+          title={label}
+          options={options}
+          multiple={props.multiple}
+          allowNone
+          noneLabel={t('intake.paperlessDecide')}
+          selectedIds={selected.map((option) => option.id)}
           onCreate={quickCreate}
-          onCreated={(option) => onChange(optionValue(option))}
+          onClose={() => setOpen(false)}
+          onConfirm={(choices) => {
+            if (props.multiple) {
+              props.onChange(choices.length ? { state: 'value', value: choices } : { state: 'unset' });
+            } else {
+              props.onChange(optionValue(choices[0]));
+            }
+          }}
         />
       )}
-    </View>
-  );
-}
-
-function QuickCreateOption({
-  label,
-  onCreate,
-  onCreated,
-}: {
-  label: string;
-  onCreate: (name: string) => Promise<PaperlessOption>;
-  onCreated: (option: PaperlessOption) => void;
-}) {
-  const { t } = useI18n();
-  const [name, setName] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function create() {
-    const normalized = name.trim();
-    if (!normalized || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const option = await onCreate(normalized);
-      onCreated(option);
-      setName('');
-    } catch (nextError) {
-      setError(presentRuntimeError(nextError, t('catalogEditor.saveError')));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <View style={styles.quickCreateBlock}>
-      <View style={styles.quickCreateRow}>
-        <TextInput
-          accessibilityLabel={t('catalogEditor.createLabel', { label })}
-          editable={!busy}
-          onChangeText={setName}
-          placeholder={t('catalogEditor.createLabel', { label })}
-          placeholderTextColor={palette.faint}
-          style={[styles.input, styles.quickCreateInput]}
-          value={name}
-        />
-        <Pressable
-          accessibilityLabel={t('catalogEditor.createLabel', { label })}
-          accessibilityState={{ disabled: busy || !name.trim() }}
-          disabled={busy || !name.trim()}
-          onPress={() => void create()}
-          style={[styles.quickCreateButton, (busy || !name.trim()) && styles.disabled]}>
-          {busy
-            ? <ActivityIndicator color={palette.accentInk} size="small" />
-            : <Plus color={palette.accentInk} size={18} />}
-        </Pressable>
-      </View>
-      {!!error && <Text accessibilityLiveRegion="assertive" style={styles.error}>{error}</Text>}
-    </View>
+    </>
   );
 }
 
@@ -225,6 +173,9 @@ export default function IntakeScreen() {
   }), [batchId, tasks]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, UploadMetadataDraft>>({});
+  const [showDetails, setShowDetails] = useState(false);
+  const [presetOpen, setPresetOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [presetName, setPresetName] = useState('');
   const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
   const [presetCreatedDate, setPresetCreatedDate] = useState<UploadPresetCreatedDate>('paperless');
@@ -375,8 +326,12 @@ export default function IntakeScreen() {
       : null;
   })();
   const displayedError = error ?? attachedPresetError;
+  const hasExtraValues = draft && (draft.storagePath.state !== 'unset' || draft.owner.state !== 'unset'
+    || draft.workflow.state !== 'unset' || draft.customFields.length > 0);
 
   function updateSelected(next: UploadMetadataDraft) {
+    setCopied(false);
+    setError(null);
     if (!selected) return;
     setDrafts((current) => ({ ...current, [selected.id]: next }));
   }
@@ -391,6 +346,7 @@ export default function IntakeScreen() {
         archiveSerialNumber: existing.archiveSerialNumber,
       }];
     })));
+    setCopied(true);
     void hapticFeedback('medium');
   }
 
@@ -421,6 +377,7 @@ export default function IntakeScreen() {
       return;
     }
     setDrafts((current) => ({ ...current, [selected.id]: next }));
+    setCopied(false);
     setSelectedPresetIds((current) => ({ ...current, [selected.id]: preset.id }));
     setError(null);
     if (preset.autoSubmit && allowAutoSubmit) {
@@ -446,6 +403,7 @@ export default function IntakeScreen() {
 
   function editPreset(preset: UploadPreset) {
     selectPreset(preset, false);
+    setPresetOpen(true);
     setEditingPresetId(preset.id);
     setPresetName(preset.name);
     setPresetCreatedDate(preset.createdDateBehavior);
@@ -455,6 +413,7 @@ export default function IntakeScreen() {
   }
 
   function resetPresetEditor() {
+    setPresetOpen(false);
     setEditingPresetId(null);
     setPresetName('');
     setPresetCreatedDate('paperless');
@@ -523,11 +482,13 @@ export default function IntakeScreen() {
   }
 
   async function submit() {
-    if (!batch.length) return;
+    if (!batch.length || busy || !uploadAllowed) return;
+    Keyboard.dismiss();
     for (const task of batch) {
       const metadata = drafts[task.id] ?? task.metadata!;
       const issues = validateUploadMetadata(metadata, { catalog });
       if (issues.length) {
+        setShowDetails(true);
         setSelectedId(task.id);
         setError(`${task.originalName ?? t('intake.documentFallback')}: ${issues.map((issue) => issue.message).join(' ')}`);
         await hapticFeedback('error');
@@ -558,15 +519,7 @@ export default function IntakeScreen() {
   if (!selected || !draft) {
     return (
       <SafeAreaView edges={['top']} style={styles.root}>
-        <View style={styles.header}>
-          <Pressable accessibilityLabel={t('intake.back')} onPress={() => router.back()} style={styles.iconButton}>
-            <ChevronLeft color={palette.ink} size={22} />
-          </Pressable>
-          <View style={styles.headerCopy}>
-            <Text style={styles.eyebrow}>{activeProfile?.displayName ?? 'Paperless'}</Text>
-            <Text style={styles.title}>{t('intake.review')}</Text>
-          </View>
-        </View>
+        <ScreenHeader title={t('intake.review')} backLabel={t('intake.back')} onBack={router.back} subtitle={activeProfile?.displayName} />
         <ScrollView contentContainerStyle={styles.content}>
           {!!rejectionBatch ? (
             <IntakeRejectionList
@@ -591,16 +544,12 @@ export default function IntakeScreen() {
 
   return (
     <SafeAreaView edges={['top']} style={styles.root}>
-      <View style={styles.header}>
-        <Pressable accessibilityLabel={t('intake.back')} onPress={() => router.back()} style={styles.iconButton}>
-          <ChevronLeft color={palette.ink} size={22} />
-        </Pressable>
-        <View style={styles.headerCopy}>
-          <Text style={styles.eyebrow}>{activeProfile?.displayName ?? 'Paperless'}</Text>
-          <Text style={styles.title}>{t('intake.review')}</Text>
-        </View>
-      </View>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScreenHeader title={t('intake.review')} backLabel={t('intake.back')} onBack={router.back} subtitle={activeProfile?.displayName} />
+      <ScrollView
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+        contentContainerStyle={styles.content}
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        keyboardShouldPersistTaps="handled">
         {!!rejectionBatch && (
           <IntakeRejectionList
             acceptedCount={rejectionBatch.acceptedCount}
@@ -620,7 +569,7 @@ export default function IntakeScreen() {
                   accessibilityRole="tab"
                   accessibilityState={{ selected: task.id === selected.id }}
                   key={task.id}
-                  onPress={() => setSelectedId(task.id)}
+                  onPress={() => { setSelectedId(task.id); setCopied(false); setError(null); }}
                   style={[styles.fileTab, task.id === selected.id && styles.fileTabSelected]}>
                   <Text numberOfLines={1} style={[
                     styles.fileTabText,
@@ -632,8 +581,8 @@ export default function IntakeScreen() {
               ))}
             </ScrollView>
             <Pressable onPress={applyToAll} style={styles.secondaryButton}>
-              <Copy color={palette.ink} size={16} />
-              <Text style={styles.secondaryText}>{t('intake.applyAll')}</Text>
+              {copied ? <Check color={palette.limeDark} size={18} /> : <Copy color={palette.ink} size={16} />}
+              <Text accessibilityLiveRegion="polite" style={styles.secondaryText}>{t(copied ? 'intake.appliedAll' : 'intake.applyAll')}</Text>
             </Pressable>
             <Text style={styles.help}>{t('intake.perFileCopy')}</Text>
           </>
@@ -701,24 +650,31 @@ export default function IntakeScreen() {
                 </View>
               ))}
             </ScrollView>
-            {!!selectedPreset && !!presetProvenance && (
+            {!!selectedPreset && !!presetProvenance?.inherited.length && (
               <Text style={styles.help}>
                 {t('intake.presetInherited', {
                   name: selectedPreset.name,
                   fields: formatList(presetProvenance.inherited.map((field) => t(uploadFieldLabelKeys[field]))),
                 })}
-                {presetProvenance.overridden.length
-                  ? t('intake.presetOverrides', {
-                      fields: formatList(presetProvenance.overridden.map((field) => t(uploadFieldLabelKeys[field]))),
-                    })
-                  : ''}
+              </Text>
+            )}
+            {!!presetProvenance?.overridden.length && (
+              <Text style={styles.help}>
+                {t('intake.presetOverrides', {
+                  fields: formatList(presetProvenance.overridden.map((field) => t(uploadFieldLabelKeys[field]))),
+                })}
               </Text>
             )}
           </View>
         )}
 
-        <View style={styles.card}>
-          <Text style={styles.sectionTitle}>{selected.originalName}</Text>
+        <View style={styles.card} key={selected.id}>
+          {batch.length === 1 && (
+            <View style={styles.filename}>
+              <FileText size={18} color={palette.muted} />
+              <Text numberOfLines={2} style={styles.filenameText}>{selected.originalName}</Text>
+            </View>
+          )}
           {!uploadAllowed && (
             <Text accessibilityLiveRegion="polite" style={styles.permissionWarning}>
               {t('intake.uploadPermissionDenied')}
@@ -769,230 +725,224 @@ export default function IntakeScreen() {
               />
             </View>
           </View>
-          <OptionPicker disabled={!uploadAllowed} label={t('intake.correspondent')} options={catalog.correspondents} quickCreate={canQuickCreate.correspondent ? (name) => createCatalogOption('correspondent', name) : undefined} value={draft.correspondent} onChange={(value) => updateSelected(replaceField(draft, 'correspondent', value))} />
-          <OptionPicker disabled={!uploadAllowed} label={t('intake.documentType')} options={catalog.documentTypes} quickCreate={canQuickCreate.documentType ? (name) => createCatalogOption('documentType', name) : undefined} value={draft.documentType} onChange={(value) => updateSelected(replaceField(draft, 'documentType', value))} />
-          <OptionPicker disabled={!uploadAllowed} label={t('intake.storagePath')} options={catalog.storagePaths} value={draft.storagePath} onChange={(value) => updateSelected(replaceField(draft, 'storagePath', value))} />
-          <OptionPicker disabled={!ownerAssignmentAllowed} label={t('intake.owner')} options={catalog.owners} value={draft.owner} onChange={(value) => updateSelected(replaceField(draft, 'owner', value))} />
-          {!ownerAssignmentAllowed && uploadAllowed && <Text style={styles.permissionWarning}>{t('intake.ownerPermissionDenied')}</Text>}
-          {creationCapabilities.uploadWorkflowOverride === true && !!catalog.workflows?.length && (
-            <OptionPicker disabled={!uploadAllowed} label={t('intake.workflow')} options={catalog.workflows} value={draft.workflow} onChange={(value) => updateSelected(replaceField(draft, 'workflow', value))} />
-          )}
-          {creationCapabilities.uploadWorkflowOverride !== true && draft.workflow.state !== 'unset' && (
-            <View style={styles.fieldBlock}>
-              <Text style={styles.permissionWarning}>{t('uploadValidation.workflowUnsupported')}</Text>
-              <Pressable
-                onPress={() => updateSelected(replaceField(draft, 'workflow', { state: 'unset' }))}
-                style={styles.secondaryButton}>
-                <Text style={styles.secondaryText}>{t('intake.unset')}</Text>
-              </Pressable>
-            </View>
-          )}
-
-          <View style={styles.fieldBlock}>
-            <Text style={styles.label}>{t('intake.tags')}</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-              <Pressable
-                disabled={!uploadAllowed}
-                onPress={() => updateSelected(replaceField(draft, 'tags', { state: 'unset' }))}
-                style={[styles.chip, draft.tags.state === 'unset' && styles.chipSelected]}>
-                <Text style={[
-                  styles.chipText,
-                  draft.tags.state === 'unset' && styles.chipTextSelected,
-                ]}>
-                  {t('intake.paperlessDecide')}
-                </Text>
-              </Pressable>
-              {catalog.tags.map((tag) => {
-                const selectedTags = draft.tags.state === 'value' ? draft.tags.value : [];
-                const checked = selectedTags.some((item) => item.id === tag.id);
-                return (
-                  <Pressable
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked, disabled: !uploadAllowed }}
-                    disabled={!uploadAllowed}
-                    key={tag.id}
-                    onPress={() => updateSelected(replaceField(draft, 'tags', {
-                      state: 'value',
-                      value: checked
-                        ? selectedTags.filter((item) => item.id !== tag.id)
-                        : [...selectedTags, tag],
-                    }))}
-                    style={[styles.chip, checked && styles.chipSelected]}>
-                    {checked && <Check color={palette.accentInk} size={13} />}
-                    <Text style={[styles.chipText, checked && styles.chipTextSelected]}>{tag.pathLabel || tag.name}{tag.isInboxTag ? ` · ${t('nav.inbox')}` : ''}</Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-            {canQuickCreate.tag && uploadAllowed && (
-              <QuickCreateOption
-                label={t('catalogEditor.tag')}
-                onCreate={(name) => createCatalogOption('tag', name)}
-                onCreated={(tag) => {
-                  const selectedTags = draft.tags.state === 'value' ? draft.tags.value : [];
-                  updateSelected(replaceField(draft, 'tags', {
-                    state: 'value',
-                    value: selectedTags.some((item) => item.id === tag.id)
-                      ? selectedTags
-                      : [...selectedTags, tag],
-                  }));
-                }}
-              />
-            )}
+          <View>
+            <OptionPicker disabled={!uploadAllowed} label={t('intake.correspondent')} options={catalog.correspondents} quickCreate={canQuickCreate.correspondent && uploadAllowed ? (name) => createCatalogOption('correspondent', name) : undefined} value={draft.correspondent} onChange={(value) => updateSelected(replaceField(draft, 'correspondent', value))} />
+            <OptionPicker disabled={!uploadAllowed} label={t('intake.documentType')} options={catalog.documentTypes} quickCreate={canQuickCreate.documentType && uploadAllowed ? (name) => createCatalogOption('documentType', name) : undefined} value={draft.documentType} onChange={(value) => updateSelected(replaceField(draft, 'documentType', value))} />
+            <OptionPicker
+              multiple
+              disabled={!uploadAllowed}
+              label={t('intake.tags')}
+              options={catalog.tags}
+              quickCreate={canQuickCreate.tag && uploadAllowed ? (name) => createCatalogOption('tag', name) : undefined}
+              value={draft.tags}
+              onChange={(value) => updateSelected(replaceField(draft, 'tags', value))}
+            />
           </View>
+          <Pressable
+            accessibilityState={{ expanded: showDetails }}
+            onPress={() => setShowDetails((value) => !value)}
+            style={styles.disclosure}>
+            <Text style={styles.disclosureText}>{t('intake.more')}</Text>
+            {!showDetails && hasExtraValues && <Check size={17} color={palette.limeDark} />}
+            {showDetails ? <ChevronDown size={19} color={palette.limeDark} /> : <ChevronRight size={19} color={palette.limeDark} />}
+          </Pressable>
+          {showDetails && (
+            <View>
+              <OptionPicker disabled={!uploadAllowed} label={t('intake.storagePath')} options={catalog.storagePaths} value={draft.storagePath} onChange={(value) => updateSelected(replaceField(draft, 'storagePath', value))} />
+              <OptionPicker disabled={!ownerAssignmentAllowed} label={t('intake.owner')} options={catalog.owners} value={draft.owner} onChange={(value) => updateSelected(replaceField(draft, 'owner', value))} />
+              {!ownerAssignmentAllowed && uploadAllowed && <Text style={styles.permissionWarning}>{t('intake.ownerPermissionDenied')}</Text>}
+              {creationCapabilities.uploadWorkflowOverride === true && !!catalog.workflows?.length && (
+                <OptionPicker disabled={!uploadAllowed} label={t('intake.workflow')} options={catalog.workflows} value={draft.workflow} onChange={(value) => updateSelected(replaceField(draft, 'workflow', value))} />
+              )}
+              {creationCapabilities.uploadWorkflowOverride !== true && draft.workflow.state !== 'unset' && (
+                <View style={styles.fieldBlock}>
+                  <Text style={styles.permissionWarning}>{t('uploadValidation.workflowUnsupported')}</Text>
+                  <Pressable
+                    onPress={() => updateSelected(replaceField(draft, 'workflow', { state: 'unset' }))}
+                    style={styles.secondaryButton}>
+                    <Text style={styles.secondaryText}>{t('intake.unset')}</Text>
+                  </Pressable>
+                </View>
+              )}
 
-          {!!catalog.customFields.length && (
-            <View style={styles.customFields}>
-              <Text style={styles.sectionTitle}>{t('intake.customFields')}</Text>
-              {catalog.customFields.map((field) => {
-                const existing = draft.customFields.find((item) => item.fieldId === field.id);
-                const explicit = existing?.value ?? { state: 'unset' as const };
-                const setValue = (value: ExplicitValue<string | number | boolean | number[] | null>) => {
-                  const next = draft.customFields.filter((item) => item.fieldId !== field.id);
-                  if (value.state !== 'unset') {
-                    next.push({
-                      fieldId: field.id,
-                      fieldRemoteId: field.remoteId,
-                      dataType: field.dataType,
-                      selectOptionIds: field.selectOptions.map((option) => option.id),
-                      defaultCurrency: field.defaultCurrency,
-                      value,
-                    });
-                  }
-                  updateSelected({ ...draft, customFields: next });
-                };
-                if (field.dataType === 'boolean') {
-                  return (
-                    <View key={field.id} style={styles.switchRow}>
-                      <View style={styles.switchCopy}>
-                        <Text style={styles.label}>{field.name}</Text>
-                        <Text style={styles.help}>
-                          {explicit.state === 'unset'
-                            ? t('intake.paperlessDecides')
-                            : explicit.state === 'clear'
-                              ? t('intake.explicitClear')
-                              : t('intake.explicitValue')}
-                        </Text>
-                      </View>
-                      <Pressable disabled={!uploadAllowed} onPress={() => setValue({ state: 'unset' })} style={styles.clearButton}>
-                        <Text style={styles.clearText}>{t('intake.unset')}</Text>
-                      </Pressable>
-                      <Pressable disabled={!uploadAllowed} onPress={() => setValue({ state: 'clear' })} style={styles.clearButton}>
-                        <Text style={styles.clearText}>{t('intake.clearValue')}</Text>
-                      </Pressable>
-                      <Switch
-                        disabled={!uploadAllowed}
-                        onValueChange={(value) => setValue({ state: 'value', value })}
-                        value={explicit.state === 'value' && explicit.value === true}
-                      />
-                    </View>
-                  );
-                }
-                if (field.dataType === 'select') {
-                  return (
-                    <View key={field.id} style={styles.fieldBlock}>
-                      <Text style={styles.label}>{field.name}</Text>
-                      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-                        <Pressable
-                          accessibilityRole="radio"
-                          accessibilityState={{ disabled: !uploadAllowed, selected: explicit.state === 'unset' }}
-                          disabled={!uploadAllowed}
-                          onPress={() => setValue({ state: 'unset' })}
-                          style={[styles.chip, explicit.state === 'unset' && styles.chipSelected]}>
-                          <Text style={[styles.chipText, explicit.state === 'unset' && styles.chipTextSelected]}>
-                            {t('intake.paperlessDecide')}
-                          </Text>
-                        </Pressable>
-                        <Pressable
-                          accessibilityRole="radio"
-                          accessibilityState={{ disabled: !uploadAllowed, selected: explicit.state === 'clear' }}
-                          disabled={!uploadAllowed}
-                          onPress={() => setValue({ state: 'clear' })}
-                          style={[styles.chip, explicit.state === 'clear' && styles.chipSelected]}>
-                          <Text style={[styles.chipText, explicit.state === 'clear' && styles.chipTextSelected]}>
-                            {t('intake.clearValue')}
-                          </Text>
-                        </Pressable>
-                        {field.selectOptions.map((option) => {
-                          const checked = explicit.state === 'value' && explicit.value === option.id;
-                          return (
+              {!!catalog.customFields.length && (
+                <View style={styles.customFields}>
+                  <Text style={styles.sectionTitle}>{t('intake.customFields')}</Text>
+                  {catalog.customFields.map((field) => {
+                    const existing = draft.customFields.find((item) => item.fieldId === field.id);
+                    const explicit = existing?.value ?? { state: 'unset' as const };
+                    const setValue = (value: ExplicitValue<string | number | boolean | number[] | null>) => {
+                      const next = draft.customFields.filter((item) => item.fieldId !== field.id);
+                      if (value.state !== 'unset') {
+                        next.push({
+                          fieldId: field.id,
+                          fieldRemoteId: field.remoteId,
+                          dataType: field.dataType,
+                          selectOptionIds: field.selectOptions.map((option) => option.id),
+                          defaultCurrency: field.defaultCurrency,
+                          value,
+                        });
+                      }
+                      updateSelected({ ...draft, customFields: next });
+                    };
+                    if (field.dataType === 'boolean') {
+                      return (
+                        <View key={field.id} style={styles.switchRow}>
+                          <View style={styles.switchCopy}>
+                            <Text style={styles.label}>{field.name}</Text>
+                            <Text style={styles.help}>
+                              {explicit.state === 'unset'
+                                ? t('intake.paperlessDecides')
+                                : explicit.state === 'clear'
+                                  ? t('intake.explicitClear')
+                                  : t('intake.explicitValue')}
+                            </Text>
+                          </View>
+                          <Pressable disabled={!uploadAllowed} onPress={() => setValue({ state: 'unset' })} style={styles.clearButton}>
+                            <Text style={styles.clearText}>{t('intake.unset')}</Text>
+                          </Pressable>
+                          <Pressable disabled={!uploadAllowed} onPress={() => setValue({ state: 'clear' })} style={styles.clearButton}>
+                            <Text style={styles.clearText}>{t('intake.clearValue')}</Text>
+                          </Pressable>
+                          <Switch
+                            disabled={!uploadAllowed}
+                            onValueChange={(value) => setValue({ state: 'value', value })}
+                            value={explicit.state === 'value' && explicit.value === true}
+                          />
+                        </View>
+                      );
+                    }
+                    if (field.dataType === 'select') {
+                      return (
+                        <View key={field.id} style={styles.fieldBlock}>
+                          <Text style={styles.label}>{field.name}</Text>
+                          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
                             <Pressable
                               accessibilityRole="radio"
-                              accessibilityState={{ disabled: !uploadAllowed, selected: checked }}
+                              accessibilityState={{ disabled: !uploadAllowed, selected: explicit.state === 'unset' }}
                               disabled={!uploadAllowed}
-                              key={option.id || '__empty__'}
-                              onPress={() => setValue({ state: 'value', value: option.id })}
-                              style={[styles.chip, checked && styles.chipSelected]}>
-                              <Text style={[styles.chipText, checked && styles.chipTextSelected]}>
-                                {option.label}
+                              onPress={() => setValue({ state: 'unset' })}
+                              style={[styles.chip, explicit.state === 'unset' && styles.chipSelected]}>
+                              <Text style={[styles.chipText, explicit.state === 'unset' && styles.chipTextSelected]}>
+                                {t('intake.paperlessDecide')}
                               </Text>
                             </Pressable>
-                          );
-                        })}
-                      </ScrollView>
-                    </View>
-                  );
-                }
-                return (
-                  <View key={field.id} style={styles.fieldBlock}>
-                    <Text style={styles.label}>
-                      {field.name} · {t(`custom.type.${field.dataType}` as TranslationKey)}
-                    </Text>
-                    <TextInput
-                      accessibilityLabel={field.name}
-                      editable={uploadAllowed}
-                      multiline={field.dataType === 'longtext'}
-                      onChangeText={(value) => {
-                        if (!value) return setValue({ state: 'unset' });
-                        if (field.dataType === 'integer' || field.dataType === 'float') {
-                          return setValue({ state: 'value', value: Number(value) });
-                        }
-                        if (field.dataType === 'documentlink') {
-                          return setValue({
-                            state: 'value',
-                            value: parseDocumentLinkInput(value),
-                          });
-                        }
-                        setValue({ state: 'value', value });
-                      }}
-                      placeholder={field.dataType === 'monetary'
-                        ? `${field.defaultCurrency ?? 'CHF'}12.30`
-                        : t('intake.paperlessDecide')}
-                      placeholderTextColor={palette.faint}
-                      style={[styles.input, field.dataType === 'longtext' && styles.multiline]}
-                      value={explicit.state === 'value'
-                        ? Array.isArray(explicit.value) ? formatList(explicit.value.map(String)) : String(explicit.value ?? '')
-                        : ''}
-                    />
-                    <View style={styles.wrappedChips}>
-                      <Pressable
-                        disabled={!uploadAllowed}
-                        onPress={() => setValue({ state: 'unset' })}
-                        style={[styles.chip, explicit.state === 'unset' && styles.chipSelected]}>
-                        <Text style={[styles.chipText, explicit.state === 'unset' && styles.chipTextSelected]}>
-                          {t('intake.unset')}
+                            <Pressable
+                              accessibilityRole="radio"
+                              accessibilityState={{ disabled: !uploadAllowed, selected: explicit.state === 'clear' }}
+                              disabled={!uploadAllowed}
+                              onPress={() => setValue({ state: 'clear' })}
+                              style={[styles.chip, explicit.state === 'clear' && styles.chipSelected]}>
+                              <Text style={[styles.chipText, explicit.state === 'clear' && styles.chipTextSelected]}>
+                                {t('intake.clearValue')}
+                              </Text>
+                            </Pressable>
+                            {field.selectOptions.map((option) => {
+                              const checked = explicit.state === 'value' && explicit.value === option.id;
+                              return (
+                                <Pressable
+                                  accessibilityRole="radio"
+                                  accessibilityState={{ disabled: !uploadAllowed, selected: checked }}
+                                  disabled={!uploadAllowed}
+                                  key={option.id || '__empty__'}
+                                  onPress={() => setValue({ state: 'value', value: option.id })}
+                                  style={[styles.chip, checked && styles.chipSelected]}>
+                                  <Text style={[styles.chipText, checked && styles.chipTextSelected]}>
+                                    {option.label}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </ScrollView>
+                        </View>
+                      );
+                    }
+                    return (
+                      <View key={field.id} style={styles.fieldBlock}>
+                        <Text style={styles.label}>
+                          {field.name} · {t(`custom.type.${field.dataType}` as TranslationKey)}
                         </Text>
-                      </Pressable>
-                      <Pressable
-                        disabled={!uploadAllowed}
-                        onPress={() => setValue({ state: 'clear' })}
-                        style={[styles.chip, explicit.state === 'clear' && styles.chipSelected]}>
-                        <Text style={[styles.chipText, explicit.state === 'clear' && styles.chipTextSelected]}>
-                          {t('intake.clearValue')}
-                        </Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                );
-              })}
+                        <TextInput
+                          accessibilityLabel={field.name}
+                          editable={uploadAllowed}
+                          multiline={field.dataType === 'longtext'}
+                          onChangeText={(value) => {
+                            if (!value) return setValue({ state: 'unset' });
+                            if (field.dataType === 'integer' || field.dataType === 'float') {
+                              return setValue({ state: 'value', value: Number(value) });
+                            }
+                            if (field.dataType === 'documentlink') {
+                              return setValue({
+                                state: 'value',
+                                value: parseDocumentLinkInput(value),
+                              });
+                            }
+                            setValue({ state: 'value', value });
+                          }}
+                          placeholder={field.dataType === 'monetary'
+                            ? `${field.defaultCurrency ?? 'CHF'}12.30`
+                            : t('intake.paperlessDecide')}
+                          placeholderTextColor={palette.faint}
+                          style={[styles.input, field.dataType === 'longtext' && styles.multiline]}
+                          value={explicit.state === 'value'
+                            ? Array.isArray(explicit.value) ? formatList(explicit.value.map(String)) : String(explicit.value ?? '')
+                            : ''}
+                        />
+                        <View style={styles.wrappedChips}>
+                          <Pressable
+                            disabled={!uploadAllowed}
+                            onPress={() => setValue({ state: 'unset' })}
+                            style={[styles.chip, explicit.state === 'unset' && styles.chipSelected]}>
+                            <Text style={[styles.chipText, explicit.state === 'unset' && styles.chipTextSelected]}>
+                              {t('intake.unset')}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            disabled={!uploadAllowed}
+                            onPress={() => setValue({ state: 'clear' })}
+                            style={[styles.chip, explicit.state === 'clear' && styles.chipSelected]}>
+                            <Text style={[styles.chipText, explicit.state === 'clear' && styles.chipTextSelected]}>
+                              {t('intake.clearValue')}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
             </View>
           )}
         </View>
-
-        <View style={styles.card}>
-          <Text style={styles.sectionTitle}>
-            {editingPresetId ? t('intake.editReusable') : t('intake.saveReusable')}
-          </Text>
+        <Pressable style={styles.secondaryButton} onPress={() => { Keyboard.dismiss(); setPresetOpen(true); }}>
+          <Save color={palette.ink} size={17} />
+          <Text style={styles.secondaryText}>{t('intake.saveReusable')}</Text>
+        </Pressable>
+        <Text style={styles.footerHelp}>{t('intake.unsetCopy')}</Text>
+      </ScrollView>
+      <SafeAreaView edges={['bottom']} style={styles.footer}>
+        <View style={styles.footerBody}>
+          {!!displayedError && (
+            <ScrollView style={styles.errorArea} keyboardShouldPersistTaps="handled">
+              <Text accessibilityLiveRegion="assertive" style={styles.error}>{displayedError}</Text>
+            </ScrollView>
+          )}
+          <Pressable accessibilityState={{ disabled: busy || !uploadAllowed }} disabled={busy || !uploadAllowed} onPress={() => void submit()} style={[styles.primaryButton, !uploadAllowed && styles.disabled]}>
+            {busy ? <ActivityIndicator color={palette.accentInk} /> : <Check color={palette.accentInk} size={19} />}
+            <Text style={styles.primaryText}>
+              {batch.length === 1
+                ? t('intake.queueOne')
+                : t('intake.queueMany', { count: formatNumber(batch.length) })}
+            </Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+      <KeyboardSheet
+        accessibilityLabel={t(editingPresetId ? 'intake.editReusable' : 'intake.saveReusable')}
+        title={t(editingPresetId ? 'intake.editReusable' : 'intake.saveReusable')}
+        visible={presetOpen}
+        onDismiss={resetPresetEditor}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.presetContent}>
           <View style={styles.presetCreate}>
             <TextInput
               accessibilityLabel={t('intake.presetName')}
@@ -1002,9 +952,6 @@ export default function IntakeScreen() {
               style={[styles.input, styles.presetInput]}
               value={presetName}
             />
-            <Pressable accessibilityLabel={t('intake.savePreset')} onPress={() => void savePreset()} style={styles.savePresetButton}>
-              <Save color={palette.accentInk} size={18} />
-            </Pressable>
           </View>
           <Text style={styles.label}>{t('intake.presetCreatedDate')}</Text>
           <View style={styles.wrappedChips}>
@@ -1064,81 +1011,73 @@ export default function IntakeScreen() {
             </View>
             <Switch onValueChange={setPresetAutoSubmit} value={presetAutoSubmit} />
           </View>
-          {!!editingPresetId && (
-            <Pressable onPress={resetPresetEditor} style={styles.clearButton}>
-              <Text style={styles.clearText}>{t('intake.cancelPresetEdit')}</Text>
-            </Pressable>
-          )}
-        </View>
-
-        {!!displayedError && (
-          <Text accessibilityLiveRegion="assertive" style={styles.error}>{displayedError}</Text>
-        )}
-        <Pressable accessibilityState={{ disabled: busy || !uploadAllowed }} disabled={busy || !uploadAllowed} onPress={() => void submit()} style={[styles.primaryButton, !uploadAllowed && styles.disabled]}>
-          {busy ? <ActivityIndicator color={palette.accentInk} /> : <Check color={palette.accentInk} size={19} />}
-          <Text style={styles.primaryText}>
-            {batch.length === 1
-              ? t('intake.queueOne')
-              : t('intake.queueMany', { count: formatNumber(batch.length) })}
-          </Text>
+          {!!error && <Text accessibilityLiveRegion="assertive" style={styles.error}>{error}</Text>}
+        </ScrollView>
+        <Pressable onPress={() => void savePreset()} style={[styles.primaryButton, styles.savePresetButton]}>
+          <Save color={palette.accentInk} size={18} />
+          <Text style={styles.primaryText}>{t('intake.savePreset')}</Text>
         </Pressable>
-        <Text style={styles.footerHelp}>{t('intake.unsetCopy')}</Text>
-      </ScrollView>
+      </KeyboardSheet>
     </SafeAreaView>
   );
 }
 
 const styles = createThemedStyleSheet({
   root: { flex: 1, backgroundColor: palette.canvas },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingVertical: 14 },
-  iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 16, backgroundColor: palette.paper },
+  filename: { flexDirection: 'row', gap: 9, alignItems: 'center' },
+  filenameText: { flex: 1, color: palette.muted, fontSize: 14 },
+  picker: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderBottomColor: palette.line, paddingVertical: 10 },
+  pickerLabel: { flexShrink: 1, color: palette.ink, fontSize: 16, fontWeight: '500', maxWidth: '43%' },
+  pickerValue: { flex: 1, color: palette.muted, fontSize: 14, textAlign: 'right' },
+  pickerSelected: { color: palette.limeDark, fontWeight: '500' },
+  disclosure: { flexDirection: 'row', gap: 8, minHeight: 44, alignItems: 'center', justifyContent: 'space-between' },
+  disclosureText: { flex: 1, color: palette.limeDark, fontSize: 16, fontWeight: '600' },
+  footer: { backgroundColor: palette.paper, borderTopWidth: 1, borderTopColor: palette.line },
+  errorArea: { maxHeight: 84 },
+  footerBody: { paddingHorizontal: 20, paddingVertical: 10, gap: 8, maxWidth: 760, alignSelf: 'center', width: '100%' },
+  presetContent: { gap: 14, paddingVertical: 16 },
   headerCopy: { flex: 1 },
-  eyebrow: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, fontWeight: '800', textTransform: 'uppercase' },
   title: { color: palette.ink, fontFamily: fonts.sans, fontSize: 27, fontWeight: '700' },
-  content: { width: '100%', maxWidth: 760, alignSelf: 'center', padding: 18, paddingBottom: 48, gap: 14 },
-  card: { padding: 17, borderRadius: radii.lg, backgroundColor: palette.paper, gap: 13, ...shadows.card },
-  sectionTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 15, fontWeight: '900' },
+  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 20, paddingVertical: 12, gap: 12 },
+  card: { padding: 17, borderRadius: radii.lg, backgroundColor: palette.paper, gap: 10, borderWidth: 1, borderColor: palette.line },
+  sectionTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 16, fontWeight: '600' },
   fileTabs: { gap: 8 },
-  fileTab: { maxWidth: 220, paddingHorizontal: 13, paddingVertical: 10, borderRadius: radii.sm, backgroundColor: palette.paper },
+  fileTab: { minHeight: 44, justifyContent: 'center', maxWidth: 220, paddingHorizontal: 13, paddingVertical: 10, borderRadius: radii.sm, backgroundColor: palette.paper },
   fileTabSelected: { backgroundColor: palette.lime },
-  fileTabText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 12, fontWeight: '800' },
+  fileTabText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 14, fontWeight: '500' },
   fileTabTextSelected: { color: palette.accentInk },
   fieldBlock: { gap: 7 },
-  label: { color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 12, fontWeight: '800' },
-  input: { minHeight: 48, color: palette.ink, fontFamily: fonts.sans, fontSize: 15, paddingHorizontal: 13, paddingVertical: 11, borderWidth: 1, borderColor: palette.line, borderRadius: radii.sm, backgroundColor: palette.paperStrong },
+  label: { color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 14, fontWeight: '500' },
+  input: { minHeight: 48, color: palette.ink, fontFamily: fonts.sans, fontSize: 16, paddingHorizontal: 13, paddingVertical: 11, borderWidth: 1, borderColor: palette.line, borderRadius: radii.sm, backgroundColor: palette.paperStrong },
   multiline: { minHeight: 92, textAlignVertical: 'top' },
   twoColumns: { flexDirection: 'row', gap: 10 },
   column: { flex: 1, gap: 7 },
   chips: { gap: 8, alignItems: 'center', paddingRight: 8 },
   wrappedChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, borderWidth: 1, borderColor: palette.line, borderRadius: radii.pill, backgroundColor: palette.paperStrong },
+  chip: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, borderWidth: 1, borderColor: palette.line, borderRadius: radii.md, backgroundColor: palette.paperStrong },
   chipSelected: { borderColor: palette.limeDark, backgroundColor: palette.lime },
-  chipText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 12, fontWeight: '800' },
+  chipText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 14, fontWeight: '500' },
   chipTextSelected: { color: palette.accentInk },
   presetGroup: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingRight: 5 },
   presetIconButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   presetCreate: { flexDirection: 'row', gap: 8 },
-  quickCreateBlock: { gap: 6 },
-  quickCreateRow: { flexDirection: 'row', gap: 8 },
-  quickCreateInput: { flex: 1 },
-  quickCreateButton: { width: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radii.sm, backgroundColor: palette.lime },
   presetInput: { flex: 1 },
-  savePresetButton: { width: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radii.sm, backgroundColor: palette.lime },
+  savePresetButton: { marginVertical: 10 },
   customFields: { gap: 12, paddingTop: 4 },
   switchRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10 },
   switchCopy: { flex: 1 },
   clearButton: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 8, paddingVertical: 7 },
-  clearText: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, fontWeight: '800' },
-  permissionWarning: { color: palette.danger, fontFamily: fonts.sans, fontSize: 11, lineHeight: 16, fontWeight: '800' },
+  clearText: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, fontWeight: '500' },
+  permissionWarning: { color: palette.danger, fontFamily: fonts.sans, fontSize: 13, lineHeight: 16, fontWeight: '500' },
   disabled: { opacity: 0.45 },
   previousDetails: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: radii.md, backgroundColor: palette.limeSurface },
-  detailsAction: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: radii.pill, backgroundColor: palette.paper },
+  detailsAction: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: radii.md, backgroundColor: palette.paper },
   secondaryButton: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: radii.md, backgroundColor: palette.paper },
-  secondaryText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '900' },
-  primaryButton: { minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: radii.md, backgroundColor: palette.lime },
-  primaryText: { color: palette.accentInk, fontFamily: fonts.sans, fontSize: 14, fontWeight: '900' },
-  help: { color: palette.muted, fontFamily: fonts.sans, fontSize: 12, lineHeight: 17 },
-  error: { color: palette.danger, fontFamily: fonts.sans, fontSize: 13, fontWeight: '800', lineHeight: 19 },
-  footerHelp: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, textAlign: 'center' },
+  secondaryText: { flexShrink: 1, textAlign: 'center', color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
+  primaryButton: { minHeight: 50, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: radii.md, backgroundColor: palette.lime },
+  primaryText: { flexShrink: 1, textAlign: 'center', color: palette.accentInk, fontFamily: fonts.sans, fontSize: 14, fontWeight: '600' },
+  help: { color: palette.muted, fontFamily: fonts.sans, fontSize: 14, lineHeight: 17 },
+  error: { color: palette.danger, fontFamily: fonts.sans, fontSize: 13, fontWeight: '500', lineHeight: 19 },
+  footerHelp: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, textAlign: 'center' },
   empty: { minHeight: 360, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 28 },
 });

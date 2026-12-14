@@ -96,6 +96,7 @@ import {
   createPersistentBulkOperationTask,
   createUncorrelatedPdfOperationTask,
   nextAutomaticRetryAt,
+  taskGroup,
   prepareFailedBulkOutcomesForRetry,
   transitionTask,
 } from '@/lib/task-policy';
@@ -860,7 +861,7 @@ function titleForTask(task: PersistentTask) {
 }
 
 function taskPlaceholder(task: PersistentTask): DocumentItem {
-  const failed = task.stage === 'failed' || task.stage === 'submission-uncertain';
+  const failed = taskGroup(task) === 'failed';
   const canceled = task.stage === 'canceled';
   const title = titleForTask(task);
   return {

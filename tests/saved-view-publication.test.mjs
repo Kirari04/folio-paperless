@@ -319,6 +319,15 @@ test('saved-view editor renders only negotiated presentation and visibility cont
   assert.match(editor, /serverFieldsPreserved/);
 });
 
+test('saved-view options scroll independently of the save action', async () => {
+  const editor = await readFile(new URL('../src/components/saved-view-editor-sheet.tsx', import.meta.url), 'utf8');
+  const form = editor.match(/<ScrollView\b[\s\S]*?<\/ScrollView>/)?.[0];
+  assert.ok(form);
+  assert.match(form, /keyboardShouldPersistTaps="handled"/);
+  assert.match(form, /presentationCapabilities\?\.showInSidebar/);
+  assert.match(editor.slice(editor.indexOf(form) + form.length), /onPress=\{\(\) => void save\(\)\}/);
+});
+
 test('saved-view persistence fails explicitly when the profile has no workspace cache', async () => {
   const repository = new MemoryFolioRepository();
   await assert.rejects(

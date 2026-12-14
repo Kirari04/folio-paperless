@@ -200,7 +200,9 @@ test('reports preset-inherited fields separately from per-file overrides', () =>
   };
   const provenance = uploadMetadataFieldProvenance(current, inherited);
   assert.deepEqual(provenance.overridden, ['title']);
-  assert.equal(provenance.inherited.includes('tags'), true);
+  assert.deepEqual(provenance.inherited, ['tags']);
+  const reset = uploadMetadataFieldProvenance({ ...inherited, tags: { state: 'unset' } }, inherited);
+  assert.deepEqual(reset.overridden, ['tags']);
 });
 
 test('applies source defaults with explicit title and created-date behavior', () => {

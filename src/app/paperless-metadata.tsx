@@ -1,8 +1,9 @@
-import { ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Edit3, FolderTree, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react-native';
+import { ChevronDown, ChevronRight, CircleAlert, Edit3, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ScreenHeader } from '@/components/screen-header';
 import { CatalogEditorSheet, type CatalogEditorValue } from '@/components/catalog-editor-sheet';
 import { MotionPressable as Pressable, hapticFeedback } from '@/components/motion';
 import { createThemedStyleSheet, fonts, maxContentWidth, palette, radii } from '@/constants/theme';
@@ -218,27 +219,15 @@ function PaperlessMetadataScreen() {
 
   return (
     <SafeAreaView edges={['top']} style={styles.root}>
-      <View style={styles.header}>
-        <Pressable accessibilityLabel={t('metadata.back')} onPress={() => router.back()} style={styles.iconButton}>
-          <ChevronLeft color={palette.ink} size={22} />
-        </Pressable>
-        <View style={styles.headerCopy}>
-          <Text style={styles.eyebrow}>PAPERLESS</Text>
-          <Text style={styles.title}>{t('metadata.title')}</Text>
-        </View>
+      <ScreenHeader title={t('metadata.title')} backLabel={t('metadata.back')} onBack={router.back}>
         <Pressable accessibilityLabel={t('metadata.add', { resource: resourceLabels[resource] })} accessibilityState={{ disabled: capability?.create.supported !== true }} disabled={capability?.create.supported !== true} onPress={() => setEditor({ item: null })} style={[styles.addButton, capability?.create.supported !== true && styles.disabled]}>
           <Plus color={palette.accentInk} size={20} />
         </Pressable>
-      </View>
+      </ScreenHeader>
       <ScrollView
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl onRefresh={() => void reload(resource)} refreshing={loading} tintColor={palette.ink} />}>
-        <View style={styles.intro}>
-          <FolderTree color={palette.accentInk} size={24} />
-          <Text style={styles.introTitle}>{t('metadata.introTitle')}</Text>
-          <Text style={styles.introCopy}>{t('metadata.introCopy')}</Text>
-        </View>
         <ScrollView horizontal contentContainerStyle={styles.tabs} showsHorizontalScrollIndicator={false}>
           {resources.map((value) => (
             <Pressable accessibilityRole="tab" accessibilityState={{ selected: resource === value }} key={value} onPress={() => { setResource(value); setQuery(''); setError(null); }} style={[styles.tab, resource === value && styles.tabActive]}>
@@ -284,20 +273,21 @@ function PaperlessMetadataScreen() {
             : item;
           const hasChildren = !!normalizedTag?.childIds.length;
           const expanded = expandedTags.has(item.id);
+          const description = normalizedTag?.pathLabel && normalizedTag.pathLabel !== item.name
+            ? normalizedTag.pathLabel
+            : item.kind === 'storagePath' ? item.path
+            : item.match ? t('metadata.matches', { match: item.match }) : null;
           return (
             <View key={item.id} style={[
               styles.card,
               normalizedTag && { marginLeft: Math.min(normalizedTag.depth * 14, 56) },
             ]}>
               {item.kind === 'tag' && <View accessibilityLabel={t('metadata.tagColor', { color: item.color ?? t('metadata.notSet') })} style={[styles.color, { backgroundColor: item.color ?? palette.lineStrong }]} />}
-              {item.kind === 'tag' && (
+              {hasChildren && (
                 <Pressable
-                  accessibilityLabel={hasChildren
-                    ? t(expanded ? 'metadata.collapseTag' : 'metadata.expandTag', { name: item.name })
-                    : undefined}
-                  accessibilityRole={hasChildren ? 'button' : undefined}
-                  accessibilityState={hasChildren ? { expanded } : undefined}
-                  disabled={!hasChildren}
+                  accessibilityLabel={t(expanded ? 'metadata.collapseTag' : 'metadata.expandTag', { name: item.name })}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded }}
                   onPress={() => setExpandedTags((currentExpanded) => {
                     const next = new Set(currentExpanded);
                     if (next.has(item.id)) next.delete(item.id);
@@ -305,19 +295,19 @@ function PaperlessMetadataScreen() {
                     return next;
                   })}
                   style={styles.treeToggle}>
-                  {hasChildren
-                    ? expanded
-                      ? <ChevronDown color={palette.ink} size={17} />
-                      : <ChevronRight color={palette.ink} size={17} />
-                    : <View style={styles.treeLeaf} />}
+                  {expanded
+                    ? <ChevronDown color={palette.ink} size={17} />
+                    : <ChevronRight color={palette.ink} size={17} />}
                 </Pressable>
               )}
               <View style={styles.cardCopy}>
                 <Text numberOfLines={2} style={styles.cardTitle}>{item.name}</Text>
-                <Text numberOfLines={2} style={styles.meta}>
-                  {normalizedTag?.pathLabel ?? (item.kind === 'storagePath' ? item.path : item.match ? t('metadata.matches', { match: item.match }) : t('metadata.noAutomaticMatch'))}
-                </Text>
-                <Text style={styles.usage}>{usageWarning(item)}</Text>
+                {!!description && <Text numberOfLines={2} style={styles.meta}>{description}</Text>}
+                {item.documentCount !== null && (
+                  <Text style={styles.usage}>
+                    {item.documentCount === 1 ? t('library.countOne') : t('library.countMany', { count: formatNumber(item.documentCount) })}
+                  </Text>
+                )}
                 {item.userCanChange === false && <Text style={styles.readOnly}>{t('metadata.readOnly')}</Text>}
               </View>
               <View style={styles.cardActions}>
@@ -344,6 +334,7 @@ function PaperlessMetadataScreen() {
 
   function usageWarning(item: Pick<PaperlessCatalogObject, 'documentCount'>) {
     if (item.documentCount === null) return t('metadata.usageUnknown');
+    if (item.documentCount === 1) return t('metadata.usageOne');
     if (item.documentCount === 0) return t('metadata.usageNone');
     return t('metadata.usageCount', { count: formatNumber(item.documentCount) });
   }
@@ -355,39 +346,30 @@ function State({ copy, icon, title }: { copy: string; icon: ReactNode; title: st
 
 const styles = createThemedStyleSheet({
   root: { flex: 1, backgroundColor: palette.canvas },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingVertical: 12 },
-  iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 16, backgroundColor: palette.paper },
   addButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 16, backgroundColor: palette.lime },
-  headerCopy: { flex: 1 },
-  eyebrow: { color: palette.muted, fontFamily: fonts.sans, fontSize: 9, fontWeight: '900', letterSpacing: 1 },
-  title: { color: palette.ink, fontFamily: fonts.sans, fontSize: 29, fontWeight: '700' },
-  content: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', padding: 18, paddingBottom: 48, gap: 11 },
-  intro: { padding: 17, borderRadius: radii.lg, backgroundColor: palette.lime },
-  introTitle: { color: palette.accentInk, fontFamily: fonts.sans, fontSize: 23, fontWeight: '700', marginTop: 8 },
-  introCopy: { color: palette.accentInk, fontFamily: fonts.sans, fontSize: 12, lineHeight: 18, marginTop: 3 },
+  content: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 10, paddingBottom: 48, gap: 11 },
   tabs: { gap: 7, paddingRight: 10 },
-  tab: { minHeight: 46, justifyContent: 'center', paddingHorizontal: 13, borderRadius: radii.pill, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.paper },
-  tabActive: { backgroundColor: palette.ink, borderColor: palette.ink },
-  tabText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 11, fontWeight: '800' },
-  tabTextActive: { color: palette.paper },
+  tab: { minHeight: 46, justifyContent: 'center', paddingHorizontal: 13, borderRadius: radii.md, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.paper },
+  tabActive: { backgroundColor: palette.limeSurface, borderColor: palette.limeDark },
+  tabText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
+  tabTextActive: { color: palette.limeDark },
   search: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 14, paddingRight: 5, borderRadius: radii.md, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.paper },
   searchInput: { flex: 1, color: palette.ink, fontFamily: fonts.sans, fontSize: 13 },
   clearButton: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 13 },
   errorBanner: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 12, borderRadius: radii.md, backgroundColor: palette.dangerSurface },
-  errorBannerText: { flex: 1, color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 11, lineHeight: 16 },
+  errorBannerText: { flex: 1, color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 13, lineHeight: 16 },
   state: { alignItems: 'center', padding: 28, borderRadius: radii.lg, backgroundColor: palette.paper },
   stateTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 21, fontWeight: '700', marginTop: 9 },
-  stateCopy: { maxWidth: 340, color: palette.muted, fontFamily: fonts.sans, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 4 },
-  card: { minHeight: 90, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: radii.lg, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.paper },
-  color: { width: 17, height: 54, borderRadius: radii.pill },
-  treeToggle: { width: 32, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
-  treeLeaf: { width: 6, height: 6, borderRadius: 3, backgroundColor: palette.lineStrong },
+  stateCopy: { maxWidth: 340, color: palette.muted, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18, textAlign: 'center', marginTop: 4 },
+  card: { minHeight: 70, flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: palette.line },
+  color: { width: 14, height: 14, borderRadius: radii.pill },
+  treeToggle: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
   cardCopy: { flex: 1, minWidth: 0 },
-  cardTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 14, fontWeight: '900' },
-  meta: { color: palette.muted, fontFamily: fonts.sans, fontSize: 10, lineHeight: 15, marginTop: 2 },
-  usage: { color: palette.faint, fontFamily: fonts.sans, fontSize: 9, marginTop: 4 },
-  readOnly: { color: palette.danger, fontFamily: fonts.sans, fontSize: 9, fontWeight: '800', marginTop: 4 },
+  cardTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 16, fontWeight: '600' },
+  meta: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, lineHeight: 15, marginTop: 2 },
+  usage: { color: palette.muted, fontFamily: fonts.sans, fontSize: 14, marginTop: 4 },
+  readOnly: { color: palette.danger, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600', marginTop: 4 },
   cardActions: { flexDirection: 'row', gap: 5 },
-  cardAction: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: palette.paperStrong },
+  cardAction: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   disabled: { opacity: 0.38 },
 });
