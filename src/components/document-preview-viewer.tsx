@@ -28,6 +28,7 @@ import {
   MotionPressable as Pressable,
   useReducedMotion,
 } from '@/components/motion';
+import { TextEditSheet } from '@/components/text-edit-sheet';
 import { createThemedStyleSheet, fonts, palette, radii } from '@/constants/theme';
 import { useI18n } from '@/i18n';
 import { downloadPaperlessFileWithCredentials } from '@/lib/paperless';
@@ -103,6 +104,7 @@ export function DocumentPreviewViewer({
   const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchOriginPage = useRef(1);
   const [PdfView, setPdfView] = useState<PdfComponent | null>(null);
+  const [jumpTarget, setJumpTarget] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [pageCount, setPageCount] = useState(Math.max(1, pageCountHint));
   const [loadError, setLoadError] = useState(false);
@@ -272,6 +274,7 @@ export function DocumentPreviewViewer({
   useEffect(() => {
     if (!visible) return;
     const resetFrame = requestAnimationFrame(() => {
+      setJumpTarget(null);
       setPage(1);
       setPageCount(Math.max(1, pageCountHint));
       setLoadError(false);
@@ -379,6 +382,7 @@ export function DocumentPreviewViewer({
 
   const usingFallback = previewKind === 'unsupported'
     || (previewKind === 'pdf' && (showFallback || !nativePdfAvailable));
+  const canPage = previewKind === 'pdf' && !usingFallback && !loadError && !!localPreviewUri && pageCount > 1;
   return (
     <Modal
       animationType={reducedMotion ? 'none' : 'fade'}
@@ -464,7 +468,7 @@ export function DocumentPreviewViewer({
               marginTop: insets.top + (
                 searchOpen && !usingFallback && previewKind === 'pdf' ? 226 : 64
               ),
-              marginBottom: insets.bottom + 88,
+              marginBottom: insets.bottom + (canPage ? 84 : 0),
             },
           ]}>
           {usingFallback ? (
@@ -565,7 +569,7 @@ export function DocumentPreviewViewer({
           )}
         </View>
 
-        {previewKind === 'pdf' && !usingFallback && !loadError && (
+        {canPage && (
           <View style={[styles.footer, { bottom: insets.bottom }]}>
             <View style={styles.pageControls}>
               <Pressable
@@ -576,9 +580,16 @@ export function DocumentPreviewViewer({
                 style={[styles.pageButton, page <= 1 && styles.controlDisabled]}>
                 <ChevronLeft color={palette.ink} size={22} />
               </Pressable>
-              <Text accessibilityLiveRegion="polite" style={styles.pageCount}>
-                {formatNumber(page)} / {formatNumber(pageCount)}
-              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('viewer.jump')}
+                accessibilityValue={{ text: t('viewer.pageOf', { page: formatNumber(page), count: formatNumber(pageCount) }) }}
+                style={styles.jumpButton}
+                onPress={() => setJumpTarget(bindingKey)}>
+                <Text accessibilityLiveRegion="polite" style={styles.pageCount}>
+                  {formatNumber(page)} / {formatNumber(pageCount)}
+                </Text>
+              </Pressable>
               <Pressable
                 accessibilityLabel={t('viewer.nextPage')}
                 disabled={page >= pageCount}
@@ -592,6 +603,24 @@ export function DocumentPreviewViewer({
               {t('viewer.zoomHint')}
             </Animated.Text>
           </View>
+        )}
+        {visible && canPage && jumpTarget === bindingKey && (
+          <TextEditSheet
+            visible
+            required
+            editorKey={bindingKey}
+            keyboardType="number-pad"
+            title={t('viewer.jump')}
+            label={t('viewer.pageRange', { count: formatNumber(pageCount) })}
+            value=""
+            placeholder={formatNumber(page)}
+            saveLabel={t('viewer.jump')}
+            validate={(value) => /^\d+$/.test(value.trim()) && Number(value) >= 1 && Number(value) <= pageCount
+              ? null
+              : t('viewer.invalidPage', { count: formatNumber(pageCount) })}
+            onSave={(value) => goToPage(Number(value))}
+            onClose={() => setJumpTarget(null)}
+          />
         )}
       </View>
     </Modal>
@@ -781,13 +810,13 @@ const styles = createThemedStyleSheet({
     maxWidth: '100%',
     color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 13,
-    fontWeight: '800',
+    fontSize: 16,
+    fontWeight: '600',
   },
   pageMeta: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '600',
     marginTop: 3,
   },
@@ -825,21 +854,21 @@ const styles = createThemedStyleSheet({
   searchHelp: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 12,
     lineHeight: 16,
     marginTop: 10,
   },
   searchUnavailable: {
     color: palette.danger,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 12,
     lineHeight: 16,
     marginTop: 10,
   },
   searchSourceUnavailable: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 9,
+    fontSize: 12,
     lineHeight: 14,
     marginTop: 3,
   },
@@ -852,20 +881,20 @@ const styles = createThemedStyleSheet({
   searchCount: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '600',
   },
   searchSnippet: {
     color: palette.inkSoft,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 12,
     lineHeight: 16,
     marginTop: 4,
   },
   searchHighlight: {
     color: palette.accentInk,
     backgroundColor: palette.lime,
-    fontWeight: '900',
+    fontWeight: '600',
   },
   searchNavigation: {
     position: 'absolute',
@@ -875,8 +904,8 @@ const styles = createThemedStyleSheet({
     gap: 4,
   },
   searchNavButton: {
-    width: 34,
-    height: 34,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 11,
@@ -907,13 +936,13 @@ const styles = createThemedStyleSheet({
     color: palette.ink,
     fontFamily: fonts.sans,
     fontSize: 15,
-    fontWeight: '800',
+    fontWeight: '600',
     marginTop: 18,
   },
   loadingCopy: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 12,
     marginTop: 7,
   },
   errorState: {
@@ -934,7 +963,7 @@ const styles = createThemedStyleSheet({
     color: palette.ink,
     fontFamily: fonts.sans,
     fontSize: 18,
-    fontWeight: '900',
+    fontWeight: '600',
     marginTop: 20,
   },
   errorCopy: {
@@ -965,7 +994,7 @@ const styles = createThemedStyleSheet({
     color: palette.accentInk,
     fontFamily: fonts.sans,
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   fallbackButton: {
     minHeight: 46,
@@ -981,7 +1010,7 @@ const styles = createThemedStyleSheet({
     color: palette.ink,
     fontFamily: fonts.sans,
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   footer: {
     position: 'absolute',
@@ -990,7 +1019,7 @@ const styles = createThemedStyleSheet({
     right: 0,
     bottom: 0,
     left: 0,
-    height: 88,
+    height: 84,
     alignItems: 'center',
     justifyContent: 'center',
     paddingTop: 8,
@@ -1013,18 +1042,19 @@ const styles = createThemedStyleSheet({
   controlDisabled: {
     opacity: 0.28,
   },
+  jumpButton: { minHeight: 44, justifyContent: 'center' },
   pageCount: {
-    minWidth: 72,
-    color: palette.ink,
+    minWidth: 90,
+    color: palette.limeDark,
     fontFamily: fonts.sans,
-    fontSize: 12,
-    fontWeight: '800',
+    fontSize: 15,
+    fontWeight: '600',
     textAlign: 'center',
   },
   hint: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 9,
+    fontSize: 12,
     fontWeight: '600',
     marginTop: 7,
   },
@@ -1051,12 +1081,12 @@ const styles = createThemedStyleSheet({
     color: palette.onDark,
     fontFamily: fonts.sans,
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   fallbackNoticeCopy: {
     color: palette.onDark,
     fontFamily: fonts.sans,
-    fontSize: 10,
+    fontSize: 12,
     lineHeight: 15,
     marginTop: 4,
   },
@@ -1075,7 +1105,7 @@ const styles = createThemedStyleSheet({
   fallbackRetryText: {
     color: palette.onDark,
     fontFamily: fonts.sans,
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '600',
   },
 });

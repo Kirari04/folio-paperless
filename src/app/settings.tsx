@@ -1,5 +1,7 @@
 import {
   Bell,
+  Bookmark,
+  FolderTree,
   Check,
   ChevronRight,
   CircleAlert,
@@ -34,10 +36,10 @@ import {
   View,
 } from 'react-native';
 
+import { summarizeBatch } from '@/lib/task-policy';
 import { AppShell } from '@/components/app-shell';
 import { AnimatedSegmentedControl } from '@/components/animated-segmented-control';
 import { MotionPressable as Pressable, animateLayout, hapticFeedback } from '@/components/motion';
-import { FolioLogo } from '@/components/folio-logo';
 import { ProfileManagerSheet } from '@/components/profile-manager-sheet';
 import {
   createThemedStyleSheet,
@@ -118,8 +120,15 @@ export default function SettingsScreen() {
     preferences,
     updatePreference,
   } = useApp();
+  const taskSummary = summarizeBatch(tasks);
   const [profileManagerVisible, setProfileManagerVisible] = useState(false);
   const navigationRoute = useNavigationRoute();
+  const [openedConnectionsKey, setOpenedConnectionsKey] = useState<number | null>(null);
+  if (navigationRoute.pathname === '/settings' && navigationRoute.params.connections === 'open'
+      && navigationRoute.key !== openedConnectionsKey) {
+    setOpenedConnectionsKey(navigationRoute.key);
+    setProfileManagerVisible(true);
+  }
   const [connectRequest, setConnectRequest] = useState<ConnectionLinkRequest | null>(null);
   const [seenConnectRequestId, setSeenConnectRequestId] = useState<string | null>(null);
   const [cacheBusy, setCacheBusy] = useState<'clear' | 'pinned' | null>(null);
@@ -314,14 +323,10 @@ export default function SettingsScreen() {
     <>
     <AppShell showDemoBanner={false}>
       <View style={styles.header}>
-        <View>
-          <Text style={styles.eyebrow}>{t('settings.yourFolio')}</Text>
-          <Text style={styles.title}>{t('settings.title')}</Text>
-        </View>
-        <FolioLogo inverse size={44} />
+        <Text accessibilityRole="header" style={styles.title}>{t('settings.title')}</Text>
       </View>
 
-      <View style={[styles.connectionCard, connected && styles.connectionCardConnected]}>
+      <View style={styles.connectionCard}>
         <View style={styles.connectionTop}>
           <View style={[styles.serverIcon, connected && styles.serverIconConnected]}>
             {connected ? (
@@ -335,7 +340,6 @@ export default function SettingsScreen() {
               <Text style={styles.connectionTitle}>
                 {activeProfile?.displayName ?? t('settings.demoWorkspace')}
               </Text>
-              <View style={[styles.liveDot, { backgroundColor: syncToneColor(syncStatus.tone, colors) }]} />
             </View>
             <Text style={styles.connectionSubtitle}>
               {activeProfile?.serverUrl ?? t('settings.demoWorkspaceSubtitle')}
@@ -354,17 +358,13 @@ export default function SettingsScreen() {
               <Text style={styles.syncStatusText}>{syncStatusText}</Text>
             </View>
             <View style={styles.serverStats}>
-              <View>
-                <Text style={styles.serverStatValue}>{formatNumber(totalDocuments)}</Text>
-                <Text style={styles.serverStatLabel}>{t('home.libraryDocuments')}</Text>
-              </View>
-              <View style={styles.serverDivider} />
-              <View>
-                <Text style={styles.serverStatValue}>v{connectionInfo?.apiVersion || '10'}</Text>
+              <View style={styles.connectionCopy}>
                 <Text style={styles.serverStatLabel}>
-                  {t('settings.paperlessServer', {
-                    version: connectionInfo?.serverVersion || t('settings.serverFallback'),
-                  })}
+                  {totalDocuments === 1 ? t('library.countOne') : formatNumber(totalDocuments) + ' ' + t('home.libraryDocuments')}
+                </Text>
+                <Text style={styles.serverStatLabel}>
+                  {t('settings.paperlessServer', { version: connectionInfo?.serverVersion || t('settings.serverFallback') })}
+                  {connectionInfo?.apiVersion ? ' · API v' + connectionInfo.apiVersion : ''}
                 </Text>
               </View>
               <Pressable
@@ -409,7 +409,7 @@ export default function SettingsScreen() {
         )}
       </View>
 
-      <Text style={styles.connectLinkHint}>{t('settings.connectLinkHint')}</Text>
+      {!profileConfigured && <Text style={styles.connectLinkHint}>{t('settings.connectLinkHint')}</Text>}
 
       <Text style={styles.sectionLabel}>{t('settings.appearanceSection')}</Text>
       <View style={styles.settingsGroup}>
@@ -422,7 +422,6 @@ export default function SettingsScreen() {
             { value: 'light', label: t('settings.light') },
             { value: 'dark', label: t('settings.dark') },
           ]}
-          subtitle={t('settings.appearanceSubtitle')}
           title={t('settings.appearanceTitle')}
           value={appearance}
         />
@@ -436,7 +435,6 @@ export default function SettingsScreen() {
             { value: 'de', label: t('settings.german') },
             { value: 'fr', label: t('settings.french') },
           ]}
-          subtitle={t('settings.languageSubtitle')}
           title={t('settings.languageTitle')}
           value={language}
         />
@@ -457,15 +455,46 @@ export default function SettingsScreen() {
         />
       </View>
 
-      <Text style={styles.sectionLabel}>{t('settings.privacySection')}</Text>
+      <Text style={styles.sectionLabel}>{t('nav.library')}</Text>
       <View style={styles.settingsGroup}>
         <SettingRow
+          icon={ListTodo}
+          onPress={() => router.push('/tasks')}
+          title={t('home.taskCenter')}
+          subtitle={t('settings.taskCenterSubtitle', {
+            active: formatNumber(taskSummary.active),
+            failed: formatNumber(taskSummary.failed),
+          })}
+          trailing={<ChevronRight color={colors.faint} size={18} />}
+        />
+        {profileConfigured && (
+          <>
+            <SettingRow
+              icon={Bookmark}
+              onPress={() => router.push('/saved-views')}
+              title={t('savedViews.title')}
+              trailing={<ChevronRight color={colors.faint} size={18} />}
+            />
+            <SettingRow
+              icon={FolderTree}
+              onPress={() => router.push('/paperless-metadata')}
+              title={t('metadata.title')}
+              trailing={<ChevronRight color={colors.faint} size={18} />}
+            />
+          </>
+        )}
+        <SettingRow
           icon={Trash2}
+          last
           onPress={() => router.push('/trash')}
           title={t('settings.recentlyDeleted')}
           subtitle={t('settings.recentlyDeletedSubtitle')}
           trailing={<ChevronRight color={colors.faint} size={18} />}
         />
+      </View>
+
+      <Text style={styles.sectionLabel}>{t('settings.privacySection')}</Text>
+      <View style={styles.settingsGroup}>
         <SettingRow
           icon={Fingerprint}
           title={t('settings.biometricTitle')}
@@ -630,20 +659,6 @@ export default function SettingsScreen() {
         </View>
       )}
 
-      <View style={[styles.settingsGroup, styles.taskCenterGroup]}>
-        <SettingRow
-          icon={ListTodo}
-          last
-          onPress={() => router.push('/tasks')}
-          title={t('home.taskCenter')}
-          subtitle={t('settings.taskCenterSubtitle', {
-            active: formatNumber(tasks.filter((task) => !['ready', 'canceled', 'failed'].includes(task.stage)).length),
-            failed: formatNumber(tasks.filter((task) => task.stage === 'failed').length),
-          })}
-          trailing={<ChevronRight color={colors.faint} size={18} />}
-        />
-      </View>
-
       <Text style={styles.sectionLabel}>{t('settings.aboutSection')}</Text>
       <View style={styles.settingsGroup}>
         {IN_APP_APK_UPDATES_ENABLED && (
@@ -674,7 +689,7 @@ export default function SettingsScreen() {
             )
           }
           title={t('settings.aboutFolio')}
-          subtitle={`${versionLabel} · Expo SDK 57`}
+          subtitle={versionLabel}
           trailing={<ChevronRight color={colors.faint} size={18} />}
         />
         <SettingRow
@@ -721,7 +736,7 @@ function PreferenceControl<T extends string>({
   disabled?: boolean;
   icon: IconComponent;
   title: string;
-  subtitle: string;
+  subtitle?: string;
   options: { value: T; label: string }[];
   value: T;
   onChange: (value: T) => void;
@@ -738,7 +753,7 @@ function PreferenceControl<T extends string>({
         </View>
         <View style={styles.settingCopy}>
           <Text style={styles.settingTitle}>{title}</Text>
-          <Text style={styles.settingSubtitle}>{subtitle}</Text>
+          {!!subtitle && <Text style={styles.settingSubtitle}>{subtitle}</Text>}
         </View>
       </View>
       <AnimatedSegmentedControl
@@ -763,7 +778,7 @@ function SettingRow({
 }: {
   icon: IconComponent;
   title: string;
-  subtitle: string;
+  subtitle?: string;
   trailing: React.ReactNode;
   onPress?: () => void;
   last?: boolean;
@@ -781,7 +796,7 @@ function SettingRow({
       </View>
       <View style={styles.settingCopy}>
         <Text style={styles.settingTitle}>{title}</Text>
-        <Text style={styles.settingSubtitle}>{subtitle}</Text>
+        {!!subtitle && <Text style={styles.settingSubtitle}>{subtitle}</Text>}
       </View>
       {trailing}
     </Pressable>
@@ -895,31 +910,13 @@ const themedStyles = createThemedStyleSheet({
     marginTop: 8,
     marginBottom: 22,
   },
-  eyebrow: {
-    color: palette.muted,
-    fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 1.2,
-    marginBottom: 4,
-  },
-  title: {
-    color: palette.ink,
-    fontFamily: fonts.serif,
-    fontSize: 40,
-    fontWeight: '600',
-    letterSpacing: -1.3,
-  },
+  title: { color: palette.ink, fontFamily: fonts.sans, fontSize: 30, fontWeight: '700', letterSpacing: -0.7 },
   connectionCard: {
     padding: 17,
     borderRadius: radii.lg,
     backgroundColor: palette.paper,
     borderWidth: 1,
     borderColor: palette.line,
-  },
-  connectionCardConnected: {
-    backgroundColor: palette.mint,
-    borderColor: palette.lineStrong,
   },
   connectionTop: {
     flexDirection: 'row',
@@ -949,7 +946,7 @@ const themedStyles = createThemedStyleSheet({
     color: palette.ink,
     fontFamily: fonts.sans,
     fontSize: 15,
-    fontWeight: '900',
+    fontWeight: '600',
   },
   liveDot: {
     width: 7,
@@ -960,7 +957,7 @@ const themedStyles = createThemedStyleSheet({
   connectionSubtitle: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     lineHeight: 16,
     marginTop: 3,
   },
@@ -968,8 +965,8 @@ const themedStyles = createThemedStyleSheet({
   inputLabel: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 9,
-    fontWeight: '900',
+    fontSize: 11,
+    fontWeight: '600',
     letterSpacing: 0.9,
     marginBottom: 6,
     marginTop: 10,
@@ -994,19 +991,19 @@ const themedStyles = createThemedStyleSheet({
     flex: 1,
     color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 13,
+    fontSize: 15,
   },
   error: {
     color: palette.danger,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     lineHeight: 16,
     marginTop: 9,
   },
   preferenceError: {
     color: palette.danger,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     lineHeight: 16,
     paddingHorizontal: 12,
     marginTop: 9,
@@ -1041,8 +1038,8 @@ const themedStyles = createThemedStyleSheet({
   cancelText: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 13,
-    fontWeight: '800',
+    fontSize: 15,
+    fontWeight: '600',
   },
   sheetConnectButton: {
     flex: 1,
@@ -1061,11 +1058,11 @@ const themedStyles = createThemedStyleSheet({
   connectButtonText: {
     color: palette.accentInk,
     fontFamily: fonts.sans,
-    fontSize: 13,
-    fontWeight: '900',
+    fontSize: 15,
+    fontWeight: '600',
   },
   serverStats: {
-    minHeight: 75,
+    minHeight: 56,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 20,
@@ -1080,36 +1077,20 @@ const themedStyles = createThemedStyleSheet({
     paddingTop: 13,
     marginTop: 13,
     borderTopWidth: 1,
-    borderColor: palette.lineStrong,
+    borderColor: palette.line,
   },
   syncStatusText: {
     flex: 1,
     color: palette.inkSoft,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
     lineHeight: 16,
   },
-  serverStatValue: {
-    color: palette.ink,
-    fontFamily: fonts.serif,
-    fontSize: 23,
-    fontWeight: '700',
-  },
-  serverStatLabel: {
-    color: palette.muted,
-    fontFamily: fonts.sans,
-    fontSize: 9,
-    marginTop: 1,
-  },
-  serverDivider: {
-    width: 1,
-    height: 35,
-    backgroundColor: palette.lineStrong,
-  },
+  serverStatLabel: { color: palette.muted, fontSize: 14, lineHeight: 21 },
   syncButton: {
-    width: 42,
-    height: 42,
+    width: 44,
+    height: 44,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1118,23 +1099,19 @@ const themedStyles = createThemedStyleSheet({
   },
   connectionActions: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
     alignItems: 'center',
-    marginTop: 13,
+    marginTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: palette.line,
   },
   manageConnectionsButton: {
-    minHeight: 42,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    borderRadius: radii.sm,
-    backgroundColor: palette.paperScrim,
+    flex: 1, minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 6,
   },
   changeServer: {
+    flex: 1,
     color: palette.inkSoft,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   connectLinkHint: {
@@ -1153,7 +1130,7 @@ const themedStyles = createThemedStyleSheet({
   disconnectText: {
     color: palette.danger,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   successBanner: {
@@ -1169,16 +1146,16 @@ const themedStyles = createThemedStyleSheet({
   successText: {
     color: palette.accentInk,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
   },
   sectionLabel: {
-    color: palette.muted,
+    color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 9,
-    fontWeight: '900',
-    letterSpacing: 1.1,
-    marginTop: 27,
+    fontSize: 18,
+    fontWeight: '600',
+    letterSpacing: -0.3,
+    marginTop: 22,
     marginBottom: 9,
   },
   settingsGroup: {
@@ -1189,7 +1166,8 @@ const themedStyles = createThemedStyleSheet({
     borderColor: palette.line,
   },
   settingRow: {
-    minHeight: 72,
+    minHeight: 56,
+    paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 11,
@@ -1201,36 +1179,30 @@ const themedStyles = createThemedStyleSheet({
   },
   preferenceControl: {
     paddingVertical: 15,
+    gap: 10,
     borderBottomWidth: 1,
     borderColor: palette.line,
   },
   preferenceHeading: {
-    minHeight: 44,
+    minHeight: 28,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 11,
   },
-  settingIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: palette.canvas,
-  },
+  settingIcon: { width: 25, alignItems: 'center', justifyContent: 'center' },
   settingCopy: {
     flex: 1,
   },
   settingTitle: {
     color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 13,
-    fontWeight: '800',
+    fontSize: 15,
+    fontWeight: '600',
   },
   settingSubtitle: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 10,
+    fontSize: 14,
     marginTop: 3,
   },
   storageCard: {
@@ -1249,21 +1221,21 @@ const themedStyles = createThemedStyleSheet({
   storageTitle: {
     color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 13,
-    fontWeight: '900',
+    fontSize: 15,
+    fontWeight: '600',
   },
   storageSubtitle: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 10,
+    fontSize: 12,
     lineHeight: 15,
     marginTop: 3,
   },
   storageTotal: {
     color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '900',
+    fontSize: 12,
+    fontWeight: '600',
     textAlign: 'right',
   },
   storageBreakdown: {
@@ -1277,15 +1249,15 @@ const themedStyles = createThemedStyleSheet({
   storageMetric: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 10,
+    fontSize: 12,
     lineHeight: 15,
   },
   quotaControl: { paddingTop: 13 },
   quotaTitle: {
     color: palette.inkSoft,
     fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '800',
+    fontSize: 12,
+    fontWeight: '600',
     marginBottom: 8,
   },
   storageActions: { marginTop: 10 },
@@ -1312,14 +1284,14 @@ const themedStyles = createThemedStyleSheet({
   storageActionTitle: {
     color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: 13,
+    fontWeight: '600',
   },
   storageActionSubtitle: {
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 9,
-    lineHeight: 14,
+    fontSize: 11,
+    lineHeight: 17,
     marginTop: 2,
   },
   storageActionAffordance: {
@@ -1336,13 +1308,12 @@ const themedStyles = createThemedStyleSheet({
   storageActionAffordanceText: {
     color: palette.limeDark,
     fontFamily: fonts.sans,
-    fontSize: 9,
-    fontWeight: '900',
+    fontSize: 11,
+    fontWeight: '600',
   },
   storageActionAffordanceTextDanger: {
     color: palette.danger,
   },
-  taskCenterGroup: { marginTop: 10 },
   updateBadge: {
     minWidth: 42,
     height: 24,
@@ -1359,14 +1330,14 @@ const themedStyles = createThemedStyleSheet({
     color: palette.ink,
     fontFamily: fonts.sans,
     fontSize: 8,
-    fontWeight: '900',
+    fontWeight: '600',
     letterSpacing: 0.6,
   },
   updateBadgeTextAccent: { color: palette.accentInk },
   privacyNote: {
     color: palette.faint,
     fontFamily: fonts.sans,
-    fontSize: 10,
+    fontSize: 12,
     lineHeight: 16,
     textAlign: 'center',
     paddingHorizontal: 20,

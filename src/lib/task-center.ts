@@ -6,6 +6,7 @@ import {
   cancelTask,
   confirmUploadResubmission,
   nextRetryStage,
+  taskGroup,
   prepareFailedBulkOutcomesForRetry,
   summarizeBulkOutcomes,
 } from './task-policy.ts';
@@ -55,7 +56,7 @@ export interface LocalTaskCancellationPort {
 }
 
 function category(task: PersistentTask): TaskCenterCategory {
-  if (task.stage === 'failed' || task.stage === 'submission-uncertain') return 'failed';
+  if (taskGroup(task) === 'failed') return 'failed';
   if (task.stage === 'ready') return 'completed';
   if (task.stage === 'canceled') return 'canceled';
   return 'active';

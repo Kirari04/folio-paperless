@@ -1,4 +1,4 @@
-import { PropsWithChildren, ReactNode } from 'react';
+import { PropsWithChildren, ReactNode, useRef } from 'react';
 import {
   RefreshControl,
   Platform,
@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { useTabScrollToTop } from '@/components/tab-scroll';
 import { DemoModeBanner } from '@/components/demo-mode-banner';
 import { createThemedStyleSheet, bottomNavHeight, maxContentWidth, palette } from '@/constants/theme';
 import { useApp } from '@/context/app-context';
@@ -36,6 +37,8 @@ export function AppShell({
   showNav = true,
 }: AppShellProps) {
   const { profileConfigured } = useApp();
+  const scrollRef = useRef<ScrollView>(null);
+  useTabScrollToTop(scrollable ? (animated) => scrollRef.current?.scrollTo({ y: 0, animated }) : null);
 
   return (
     <View style={styles.root}>
@@ -43,6 +46,7 @@ export function AppShell({
         {header}
         {scrollable ? (
           <ScrollView
+            ref={scrollRef}
             automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
             style={styles.scroll}
             contentInsetAdjustmentBehavior="automatic"

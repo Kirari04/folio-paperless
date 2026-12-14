@@ -28,6 +28,7 @@ type ChoiceSheetProps = {
   selectedIds: string[];
   multiple?: boolean;
   allowNone?: boolean;
+  noneLabel?: string;
   createLabel?: string;
   creationAllowed?: boolean | null;
   onClose: () => void;
@@ -44,6 +45,7 @@ export function ChoiceSheet({
   selectedIds,
   multiple = false,
   allowNone = false,
+  noneLabel,
   createLabel,
   creationAllowed,
   onClose,
@@ -51,6 +53,7 @@ export function ChoiceSheet({
   onCreate,
 }: ChoiceSheetProps) {
   const { t, formatNumber } = useI18n();
+  const listRef = useRef<FlatList<PaperlessOption>>(null);
   const sheetRef = useRef<KeyboardSheetHandle>(null);
   const wasVisible = useRef(false);
   const [draftIds, setDraftIds] = useState(selectedIds);
@@ -143,7 +146,7 @@ export function ChoiceSheet({
 
   async function createOption() {
     const name = query.trim();
-    if (!name || !onCreate || hasExactMatch || creationAllowed === false) return;
+    if (saving || !name || !onCreate || hasExactMatch || creationAllowed === false) return;
     setBusyAction('create');
     setError(null);
     try {
@@ -179,8 +182,8 @@ export function ChoiceSheet({
           }}
           style={[styles.option, !draftIds.length && styles.optionSelected]}>
           <View style={styles.optionCopy}>
-            <Text style={styles.optionName}>{t('choice.none')}</Text>
-            <Text style={styles.optionMeta}>{t('choice.noneSubtitle')}</Text>
+            <Text style={styles.optionName}>{noneLabel ?? t('choice.none')}</Text>
+            {!noneLabel && <Text style={styles.optionMeta}>{t('choice.noneSubtitle')}</Text>}
           </View>
           {!draftIds.length && <View style={styles.check}><Check color={palette.accentInk} size={16} /></View>}
         </Pressable>
@@ -213,7 +216,6 @@ export function ChoiceSheet({
       accessibilityLabel={t('choice.selectionLabel', { title })}
       onDismiss={onClose}
       ref={sheetRef}
-      subtitle={multiple ? t('choice.multipleSubtitle') : t('choice.singleSubtitle')}
       title={title}
       visible={visible}>
       <View style={styles.search}>
@@ -223,13 +225,14 @@ export function ChoiceSheet({
           autoCapitalize="none"
           autoCorrect={false}
           onChangeText={(next) => {
+            listRef.current?.scrollToOffset({ offset: 0, animated: false });
             setQuery(next);
             if (error) setError(null);
           }}
-          onSubmitEditing={canCreate ? createOption : undefined}
+          editable={!saving}
           placeholder={t('choice.searchPlaceholder', { title: title.toLocaleLowerCase() })}
           placeholderTextColor={palette.faint}
-          returnKeyType={canCreate ? 'done' : 'search'}
+          returnKeyType="search"
           style={styles.searchInput}
           value={query}
         />
@@ -292,6 +295,7 @@ export function ChoiceSheet({
       )}
 
       <FlatList
+        ref={listRef}
         contentContainerStyle={styles.list}
         data={filtered}
         initialNumToRender={14}
@@ -322,6 +326,7 @@ export function ChoiceSheet({
               accessibilityLabel={item.pathLabel || item.name}
               accessibilityRole={multiple ? 'checkbox' : 'radio'}
               accessibilityState={{ checked: selected }}
+              disabled={saving}
               onPress={() => toggle(item)}
               style={[styles.option, item.pathLabel && { paddingLeft: 10 + Math.min(item.depth ?? 0, 12) * 14 }, selected && styles.optionSelected]}>
               {hasChildren ? (
@@ -363,7 +368,7 @@ export function ChoiceSheet({
       />
 
       <View style={styles.footer}>
-        <Pressable haptic="light" onPress={() => sheetRef.current?.close()} style={styles.cancelButton}>
+        <Pressable disabled={saving} haptic="light" onPress={() => sheetRef.current?.close()} style={styles.cancelButton}>
           <Text style={styles.cancelText}>{t('common.cancel')}</Text>
         </Pressable>
         <Pressable
@@ -375,7 +380,7 @@ export function ChoiceSheet({
             ? <ActivityIndicator color={palette.accentInk} />
             : <Check color={palette.accentInk} size={19} />}
           <Text style={styles.saveButtonText}>
-            {multiple
+            {multiple && draftIds.length
               ? t('choice.applySelected', { count: formatNumber(draftIds.length) })
               : t('choice.applySelection')}
           </Text>
@@ -400,7 +405,7 @@ const styles = createThemedStyleSheet({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    marginTop: 16,
+    marginTop: 8,
     paddingLeft: 14,
     paddingRight: 7,
     paddingVertical: 5,
@@ -427,7 +432,7 @@ const styles = createThemedStyleSheet({
     marginTop: 7,
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     lineHeight: 16,
   },
   createdBox: {
@@ -454,7 +459,7 @@ const styles = createThemedStyleSheet({
     flex: 1,
     color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
     lineHeight: 16,
   },
@@ -465,8 +470,8 @@ const styles = createThemedStyleSheet({
     marginBottom: 7,
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '900',
+    fontSize: 13,
+    fontWeight: '600',
     letterSpacing: 0.8,
   },
   selectedChips: {
@@ -489,7 +494,7 @@ const styles = createThemedStyleSheet({
     color: palette.accentInk,
     fontFamily: fonts.sans,
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   listView: {
     flexShrink: 1,
@@ -504,14 +509,12 @@ const styles = createThemedStyleSheet({
   },
   option: {
     ...choiceRowLayout,
-    borderWidth: 1,
-    borderColor: 'transparent',
-    borderRadius: radii.md,
-    backgroundColor: palette.paper,
+    borderBottomWidth: 1,
+    borderColor: palette.line,
   },
   optionSelected: {
-    borderColor: palette.limeDark,
-    backgroundColor: palette.mint,
+    borderRadius: radii.md,
+    backgroundColor: palette.limeSurface,
   },
   optionCopy: {
     flex: 1,
@@ -521,14 +524,14 @@ const styles = createThemedStyleSheet({
     flex: 1,
     color: palette.ink,
     fontFamily: fonts.sans,
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 16,
+    fontWeight: '500',
   },
   optionMeta: {
     marginTop: 3,
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     lineHeight: 15,
   },
   disclosure: {
@@ -572,7 +575,7 @@ const styles = createThemedStyleSheet({
     color: palette.ink,
     fontFamily: fonts.sans,
     fontSize: 13,
-    fontWeight: '900',
+    fontWeight: '600',
   },
   empty: {
     alignItems: 'center',
@@ -583,13 +586,13 @@ const styles = createThemedStyleSheet({
     color: palette.ink,
     fontFamily: fonts.sans,
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   emptyCopy: {
     marginTop: 4,
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     textAlign: 'center',
   },
   errorBox: {
@@ -602,7 +605,7 @@ const styles = createThemedStyleSheet({
   errorText: {
     color: palette.danger,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '700',
     lineHeight: 16,
   },
@@ -628,7 +631,7 @@ const styles = createThemedStyleSheet({
     color: palette.muted,
     fontFamily: fonts.sans,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   saveButton: {
     flex: 1,
@@ -645,7 +648,7 @@ const styles = createThemedStyleSheet({
     color: palette.accentInk,
     fontFamily: fonts.sans,
     fontSize: 13,
-    fontWeight: '900',
+    fontWeight: '600',
   },
   disabled: {
     opacity: 0.45,

@@ -45,10 +45,10 @@ const stubs = {
       return createElement('CameraView', props);
     });
   `,
-  'expo-document-picker': '',
+  'expo-document-picker': 'export const getDocumentAsync = () => globalThis.scanProbe.pick();',
   'expo-image': host('Image'),
   'lucide-react-native': host(
-    'ArrowLeft', 'ArrowRight', 'Camera', 'Check', 'ChevronLeft', 'ChevronDown',
+    'ArrowLeft', 'ArrowRight', 'ChevronRight', 'Camera', 'Check', 'ChevronLeft', 'ChevronDown',
     'CircleAlert', 'Crop', 'FileUp', 'Images', 'Layers3', 'Plus', 'RotateCcw',
     'RotateCw', 'ScanLine', 'Server', 'Sparkles', 'Trash2', 'WandSparkles', 'X', 'Zap', 'ZapOff',
   ),
@@ -143,6 +143,7 @@ async function mountScanner(t, { playServices = true, autoLaunchScanner = true }
     deleted: [],
     nextPhoto: 0,
     launch: t.mock.fn(async () => null),
+    pick: t.mock.fn(async () => ({ canceled: true })),
     prepare: t.mock.fn(async (session) => ({
       name: 'Scan.pdf',
       uri: session.pdfUri ?? 'file:///scan.pdf',
@@ -225,6 +226,21 @@ test('choosing manual capture cancels smart auto-launch and leaves explicit smar
   assert.equal(launch.mock.callCount(), 0);
   await press('scan.startSmart');
   assert.equal(launch.mock.callCount(), 1);
+});
+
+test('file selection prevents auto-launch, recovers from picker errors and allows retry', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { renderer, launch, pick, press, app } = await mountScanner(t);
+  pick.mock.mockImplementationOnce(async () => { throw new Error('Picker unavailable'); });
+  await press('scan.importFile');
+  assert.ok(renderer.root.findAllByType('Text').some((node) => node.props.children === 'Picker unavailable'));
+  assert.equal(findButton(renderer, 'scan.importFile').props.disabled, false);
+  await press('scan.importFile');
+  await act(async () => t.mock.timers.tick(500));
+  assert.equal(launch.mock.callCount(), 0);
+  assert.equal(pick.mock.callCount(), 2);
+  assert.equal(app.prepareDocuments.mock.callCount(), 0);
+  assert.equal(findButton(renderer, 'scan.manualCamera').props.disabled, false);
 });
 
 test('an in-flight smart launch excludes a manual tap before the UI updates', async (t) => {

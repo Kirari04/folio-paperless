@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardTypeOptions,
+  ScrollView,
   Text,
   TextInput,
   TextInputProps,
@@ -109,7 +110,7 @@ function TextEditSheetEditor({
       subtitle={subtitle}
       title={title}
       visible={visible}>
-      <View style={styles.body}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>
         <Text style={styles.label}>{label.toLocaleUpperCase()}</Text>
         <View style={[styles.inputWrap, focused && styles.inputWrapFocused, !!error && styles.inputWrapError]}>
           <TextInput
@@ -142,7 +143,7 @@ function TextEditSheetEditor({
             <Text style={styles.errorText}>{error}</Text>
           </View>
         )}
-      </View>
+      </ScrollView>
 
       <View style={styles.footer}>
         <Pressable haptic="light" onPress={() => sheetRef.current?.close()} style={styles.cancelButton}>
@@ -169,8 +170,8 @@ const styles = createThemedStyleSheet({
     marginBottom: 8,
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 10,
-    fontWeight: '800',
+    fontSize: 13,
+    fontWeight: '600',
     letterSpacing: 0.8,
   },
   inputWrap: {
@@ -205,8 +206,8 @@ const styles = createThemedStyleSheet({
     marginTop: 8,
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 11,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 18,
   },
   errorBox: {
     marginTop: 11,
@@ -241,7 +242,7 @@ const styles = createThemedStyleSheet({
     color: palette.muted,
     fontFamily: fonts.sans,
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '600',
   },
   saveButton: {
     flex: 1,
@@ -257,7 +258,7 @@ const styles = createThemedStyleSheet({
     color: palette.ink,
     fontFamily: fonts.sans,
     fontSize: 13,
-    fontWeight: '900',
+    fontWeight: '600',
   },
   disabled: {
     opacity: 0.42,

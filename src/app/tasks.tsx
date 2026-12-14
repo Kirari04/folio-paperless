@@ -1,6 +1,5 @@
 import {
   CheckCircle2,
-  ChevronLeft,
   CircleAlert,
   Clock3,
   FileUp,
@@ -12,13 +11,16 @@ import { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ScreenHeader } from '@/components/screen-header';
 import { MotionPressable as Pressable, hapticFeedback } from '@/components/motion';
-import { createThemedStyleSheet, fonts, palette, radii, shadows } from '@/constants/theme';
+import { createThemedStyleSheet, fonts, palette, radii } from '@/constants/theme';
 import { useApp } from '@/context/app-context';
 import { useI18n, type TranslationKey } from '@/i18n';
 import { presentRuntimeError, presentRuntimeMessage } from '@/i18n/error-presentation';
 import {
   groupTasksByBatch,
+  taskGroup,
+  isSubmittingUpload,
   summarizeBatch,
   summarizeBulkOutcomes,
   taskCancellationMeaning,
@@ -36,7 +38,7 @@ function stageLabel(
 ) {
   if (task.stage === 'preparing') return t('tasks.waitingMetadata');
   if (task.stage === 'queued') return t('tasks.queued');
-  if (task.stage === 'uploading') {
+  if (task.stage === 'uploading' || isSubmittingUpload(task)) {
     return t('tasks.uploading', { progress: formatNumber(Math.round(task.progress * 100)) });
   }
   if (task.stage === 'processing') return t('tasks.processing');
@@ -50,11 +52,11 @@ function stageLabel(
 
 function statusIcon(task: PersistentTask) {
   if (task.stage === 'ready') return <CheckCircle2 color={palette.limeDark} size={21} />;
-  if (task.stage === 'failed' || task.stage === 'submission-uncertain') {
+  if (taskGroup(task) === 'failed') {
     return <CircleAlert color={palette.danger} size={21} />;
   }
   if (task.stage === 'canceled') return <X color={palette.muted} size={21} />;
-  if (task.stage === 'uploading' || task.stage === 'processing') {
+  if (task.stage === 'uploading' || task.stage === 'processing' || isSubmittingUpload(task)) {
     return <ActivityIndicator color={palette.ink} size="small" />;
   }
   return <Clock3 color={palette.muted} size={21} />;
@@ -75,6 +77,17 @@ export default function TaskCenterScreen() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const summary = useMemo(() => summarizeBatch(tasks), [tasks]);
+  const [filter, setFilter] = useState<'all' | ReturnType<typeof taskGroup>>('all');
+  const counts = {
+    all: tasks.length,
+    active: summary.active,
+    failed: summary.failed,
+    history: summary.succeeded + summary.canceled,
+  };
+  // A retry can move the last item out of the selected group.
+  if (filter !== 'all' && !counts[filter]) setFilter('all');
+  const current = counts[filter] ? filter : 'all';
+  const visibleTasks = current === 'all' ? tasks : tasks.filter((task) => taskGroup(task) === current);
   const multiFileBatches = useMemo(() => groupTasksByBatch(
     tasks,
     activeProfile?.id,
@@ -144,26 +157,34 @@ export default function TaskCenterScreen() {
 
   return (
     <SafeAreaView edges={['top']} style={styles.root}>
-      <View style={styles.header}>
-        <Pressable accessibilityLabel={t('tasks.back')} onPress={() => router.back()} style={styles.iconButton}>
-          <ChevronLeft color={palette.ink} size={22} />
-        </Pressable>
-        <View style={styles.headerCopy}>
-          <Text style={styles.eyebrow}>{activeProfile?.displayName ?? t('tasks.localDemo')}</Text>
-          <Text style={styles.title}>{t('tasks.title')}</Text>
-        </View>
+      <ScreenHeader title={t('tasks.title')} backLabel={t('tasks.back')} onBack={router.back} subtitle={activeProfile?.displayName ?? t('tasks.localDemo')}>
         <Pressable accessibilityLabel={t('tasks.addDocuments')} onPress={() => router.push('/scan')} style={styles.addButton}>
           <FileUp color={palette.accentInk} size={19} />
         </Pressable>
-      </View>
+      </ScreenHeader>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      {!!tasks.length && (
         <View style={styles.summary}>
-          <View style={styles.metric}><Text style={styles.metricValue}>{formatNumber(summary.active)}</Text><Text style={styles.metricLabel}>{t('tasks.active')}</Text></View>
-          <View style={styles.metric}><Text style={styles.metricValue}>{formatNumber(summary.failed)}</Text><Text style={styles.metricLabel}>{t('tasks.failed')}</Text></View>
-          <View style={styles.metric}><Text style={styles.metricValue}>{formatNumber(summary.succeeded)}</Text><Text style={styles.metricLabel}>{t('tasks.complete')}</Text></View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
+            {(['all', 'active', 'failed', 'history'] as const).map((id) => {
+              const selected = current === id;
+              const label = id === 'failed' ? t('tasks.needsAttention') : t(`tasks.${id}` as TranslationKey);
+              return counts[id] > 0 && (
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected }}
+                  key={id}
+                  onPress={() => setFilter(id)}
+                  style={[styles.filter, selected && styles.filterSelected]}>
+                  <Text style={[styles.filterText, selected && styles.filterTextSelected]}>{label} · {formatNumber(counts[id])}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
         </View>
-        {multiFileBatches.map((batch) => (
+      )}
+      <ScrollView key={current} contentContainerStyle={styles.content}>
+        {current === 'all' && multiFileBatches.map((batch) => (
           <View key={batch.key} style={styles.batchSummary}>
             <Text style={styles.batchTitle}>{t('tasks.batchTitle', { count: formatNumber(batch.tasks.length) })}</Text>
             <Text style={styles.batchCopy}>{t('tasks.batchSummary', {
@@ -182,7 +203,7 @@ export default function TaskCenterScreen() {
             <Text style={styles.emptyTitle}>{t('tasks.empty')}</Text>
             <Text style={styles.emptyCopy}>{t('tasks.emptyCopy')}</Text>
           </View>
-        ) : tasks.map((task) => {
+        ) : visibleTasks.map((task) => {
           const active = ['preparing', 'queued', 'uploading', 'processing'].includes(task.stage);
           const metadataConflict = task.kind === 'metadata-update'
             && task.error?.code === 'conflict'
@@ -203,13 +224,10 @@ export default function TaskCenterScreen() {
               <View style={styles.taskTop}>
                 <View style={styles.statusIcon}>{statusIcon(task)}</View>
                 <View style={styles.taskCopy}>
-                  <Text numberOfLines={1} style={styles.taskName}>
+                  <Text numberOfLines={2} style={styles.taskName}>
                     {task.originalName || t(`tasks.kind.${task.kind}` as TranslationKey)}
                   </Text>
-                  <Text style={styles.taskStage}>{t('tasks.stageDestination', {
-                    stage: stageLabel(task, t, formatNumber),
-                    destination: activeProfile?.displayName ?? t('tasks.localDemo'),
-                  })}</Text>
+                  <Text style={styles.taskStage}>{stageLabel(task, t, formatNumber)}</Text>
                   {task.kind === 'upload' && (
                     <Text style={styles.taskMeta}>
                       {t('tasks.mimeType', {
@@ -222,7 +240,7 @@ export default function TaskCenterScreen() {
                   {formatDate(task.updatedAt, { hour: '2-digit', minute: '2-digit' })}
                 </Text>
               </View>
-              {task.stage === 'uploading' && (
+              {(task.stage === 'uploading' || isSubmittingUpload(task)) && (
                 <View accessibilityLabel={t('tasks.percentUploaded', {
                   progress: formatNumber(Math.round(task.progress * 100)),
                 })} accessibilityRole="progressbar" style={styles.progressTrack}>
@@ -267,7 +285,7 @@ export default function TaskCenterScreen() {
                 )}
                 {task.stage === 'failed' && task.error?.retryable && (
                   <Pressable disabled={busy === task.id} onPress={() => void act(task.id, () => retryTask(task.id))} style={styles.actionButton}>
-                    <RotateCcw color={palette.accentInk} size={15} />
+                    <RotateCcw color={palette.limeDark} size={15} />
                     <Text style={styles.actionText}>{t('tasks.retryNow')}</Text>
                   </Pressable>
                 )}
@@ -318,7 +336,7 @@ export default function TaskCenterScreen() {
             </View>
           );
         })}
-        <Text style={styles.disclaimer}>{t('tasks.disclaimer')}</Text>
+        {summary.active > 0 && <Text style={styles.disclaimer}>{t('tasks.disclaimer')}</Text>}
       </ScrollView>
     </SafeAreaView>
   );
@@ -326,46 +344,43 @@ export default function TaskCenterScreen() {
 
 const styles = createThemedStyleSheet({
   root: { flex: 1, backgroundColor: palette.canvas },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingVertical: 14 },
-  headerCopy: { flex: 1 },
-  iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 16, backgroundColor: palette.paper },
   addButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 16, backgroundColor: palette.lime },
-  eyebrow: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, fontWeight: '800', textTransform: 'uppercase' },
-  title: { color: palette.ink, fontFamily: fonts.serif, fontSize: 30, fontWeight: '700' },
-  content: { width: '100%', maxWidth: 760, alignSelf: 'center', padding: 18, paddingBottom: 48, gap: 12 },
-  summary: { flexDirection: 'row', padding: 15, borderRadius: radii.lg, backgroundColor: palette.paper },
-  batchSummary: { gap: 3, padding: 13, borderRadius: radii.md, backgroundColor: palette.paperStrong },
-  batchTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 12, fontWeight: '900' },
-  batchCopy: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, lineHeight: 16 },
-  metric: { flex: 1, alignItems: 'center', gap: 2 },
-  metricValue: { color: palette.ink, fontFamily: fonts.serif, fontSize: 25, fontWeight: '700' },
-  metricLabel: { color: palette.muted, fontFamily: fonts.sans, fontSize: 10, fontWeight: '900', textTransform: 'uppercase' },
-  taskCard: { padding: 15, gap: 11, borderRadius: radii.lg, backgroundColor: palette.paper, ...shadows.card },
+  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 6, paddingBottom: 48 },
+  summary: { maxWidth: 760, width: '100%', alignSelf: 'center' },
+  filters: { gap: 8, paddingHorizontal: 20, paddingVertical: 8 },
+  filter: { minHeight: 44, paddingHorizontal: 14, borderRadius: radii.md, backgroundColor: palette.paper, justifyContent: 'center' },
+  filterSelected: { backgroundColor: palette.limeSurface },
+  filterText: { color: palette.inkSoft, fontSize: 14, fontWeight: '500' },
+  filterTextSelected: { color: palette.limeDark, fontWeight: '600' },
+  batchSummary: { marginBottom: 10, gap: 3, padding: 13, borderRadius: radii.md, backgroundColor: palette.paperStrong },
+  batchTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 12, fontWeight: '600' },
+  batchCopy: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, lineHeight: 16 },
+  taskCard: { paddingVertical: 15, gap: 10, borderBottomWidth: 1, borderBottomColor: palette.line },
   taskTop: { flexDirection: 'row', alignItems: 'center', gap: 11 },
   statusIcon: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 15, backgroundColor: palette.paperStrong },
   taskCopy: { flex: 1, minWidth: 0 },
-  taskName: { color: palette.ink, fontFamily: fonts.sans, fontSize: 14, fontWeight: '900' },
-  taskStage: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, marginTop: 2 },
-  taskMeta: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, marginTop: 2 },
-  taskTime: { color: palette.faint, fontFamily: fonts.mono, fontSize: 10 },
+  taskName: { color: palette.ink, fontFamily: fonts.sans, fontSize: 16, fontWeight: '600' },
+  taskStage: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, marginTop: 2 },
+  taskMeta: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, marginTop: 2 },
+  taskTime: { color: palette.muted, fontFamily: fonts.sans, fontSize: 12 },
   progressTrack: { height: 6, overflow: 'hidden', borderRadius: 99, backgroundColor: palette.line },
   progressFill: { height: '100%', borderRadius: 99, backgroundColor: palette.limeDark },
   taskError: { color: palette.danger, fontFamily: fonts.sans, fontSize: 12, lineHeight: 17 },
   taskResult: { color: palette.muted, fontFamily: fonts.sans, fontSize: 12, lineHeight: 17 },
   duplicateResult: { flexDirection: 'row', alignItems: 'center', gap: 7, padding: 10, borderRadius: radii.sm, backgroundColor: palette.dangerSurface },
-  duplicateResultText: { flex: 1, color: palette.danger, fontFamily: fonts.sans, fontSize: 11, fontWeight: '800' },
+  duplicateResultText: { flex: 1, color: palette.danger, fontFamily: fonts.sans, fontSize: 13, fontWeight: '500' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  actionButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: radii.sm, backgroundColor: palette.lime },
-  actionText: { color: palette.accentInk, fontFamily: fonts.sans, fontSize: 11, fontWeight: '900' },
+  actionButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: radii.sm, backgroundColor: palette.limeSurface },
+  actionText: { color: palette.limeDark, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
   reviewButton: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: radii.sm, borderWidth: 1, borderColor: palette.danger, backgroundColor: palette.dangerSurface },
-  reviewText: { color: palette.danger, fontFamily: fonts.sans, fontSize: 11, fontWeight: '900' },
+  reviewText: { color: palette.danger, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
   cancelButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: radii.sm, backgroundColor: palette.dangerSurface },
-  cancelText: { color: palette.danger, fontFamily: fonts.sans, fontSize: 11, fontWeight: '900' },
+  cancelText: { color: palette.danger, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
   removeButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: radii.sm, backgroundColor: palette.paperStrong },
-  removeText: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, fontWeight: '900' },
-  empty: { alignItems: 'center', gap: 8, padding: 30, borderRadius: radii.lg, backgroundColor: palette.paper },
-  emptyTitle: { color: palette.ink, fontFamily: fonts.serif, fontSize: 23, fontWeight: '700' },
+  removeText: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
+  empty: { alignItems: 'center', gap: 10, paddingHorizontal: 24, paddingVertical: 75 },
+  emptyTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 23, fontWeight: '700' },
   emptyCopy: { maxWidth: 330, color: palette.muted, fontFamily: fonts.sans, fontSize: 12, lineHeight: 18, textAlign: 'center' },
-  error: { color: palette.danger, fontFamily: fonts.sans, fontSize: 13, fontWeight: '800' },
-  disclaimer: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, lineHeight: 16, textAlign: 'center', paddingHorizontal: 18, paddingTop: 8 },
+  error: { color: palette.danger, fontFamily: fonts.sans, fontSize: 13, fontWeight: '500' },
+  disclaimer: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, lineHeight: 16, textAlign: 'center', paddingHorizontal: 18, paddingTop: 8 },
 });

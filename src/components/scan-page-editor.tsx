@@ -189,7 +189,7 @@ export function ScanPageEditor({
 
 const styles = createThemedStyleSheet({
   root: { flex: 1, backgroundColor: palette.canvas, padding: 16 },
-  title: { color: palette.ink, fontFamily: fonts.sans, fontWeight: '900', fontSize: 20 },
+  title: { color: palette.ink, fontFamily: fonts.sans, fontWeight: '600', fontSize: 20 },
   hint: { color: palette.muted, fontFamily: fonts.sans, fontSize: 14, marginTop: 5, marginBottom: 12 },
   stage: { flex: 1, minHeight: 140, backgroundColor: palette.inverseSurface, borderRadius: radii.md },
   image: { position: 'absolute' },
@@ -198,7 +198,7 @@ const styles = createThemedStyleSheet({
   actions: { flexDirection: 'row', gap: 8, paddingTop: 12 },
   secondary: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.canvas, borderRadius: radii.md },
   primary: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.lime, borderRadius: radii.md },
-  label: { color: palette.ink, fontFamily: fonts.sans, fontWeight: '800', textAlign: 'center' },
-  primaryLabel: { color: palette.accentInk, fontFamily: fonts.sans, fontWeight: '800', textAlign: 'center' },
+  label: { color: palette.ink, fontFamily: fonts.sans, fontWeight: '600', textAlign: 'center' },
+  primaryLabel: { color: palette.accentInk, fontFamily: fonts.sans, fontWeight: '600', textAlign: 'center' },
   error: { marginTop: 8, color: palette.danger, fontFamily: fonts.sans },
 });

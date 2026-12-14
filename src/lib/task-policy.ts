@@ -620,11 +620,26 @@ export function cancelTask(task: PersistentTask, now = new Date()): PersistentTa
   };
 }
 
+// The worker persists submission-uncertain *before* sending bytes. While
+// it holds a live lease this is progress, not a request to resubmit.
+export function isSubmittingUpload(task: PersistentTask, now = Date.now()) {
+  return task.kind === 'upload' && task.stage === 'submission-uncertain'
+    && !!task.leaseOwner && !!task.leaseExpiresAt && Date.parse(task.leaseExpiresAt) > now
+    && !task.error;
+}
+
+export function taskGroup(task: PersistentTask) {
+  if (isSubmittingUpload(task)) return 'active';
+  if (task.stage === 'ready' || task.stage === 'canceled') return 'history';
+  if (task.stage === 'failed' || task.stage === 'submission-uncertain') return 'failed';
+  return 'active';
+}
+
 export function summarizeBatch(tasks: readonly PersistentTask[]) {
   return tasks.reduce(
     (summary, task) => {
       if (task.stage === 'ready') summary.succeeded += 1;
-      else if (task.stage === 'failed' || task.stage === 'submission-uncertain') summary.failed += 1;
+      else if (taskGroup(task) === 'failed') summary.failed += 1;
       else if (task.stage === 'canceled') summary.canceled += 1;
       else summary.active += 1;
       return summary;

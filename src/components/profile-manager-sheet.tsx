@@ -239,20 +239,6 @@ export function ProfileManagerSheet({ connectRequest, visible, onDismiss }: {
     request,
     activity: { screen, busy: busy !== null },
   }));
-  const onVisibilityLost = useEffectEvent(() => releaseSheetState());
-
-  useEffect(() => {
-    if (!visible || !connectRequest) return;
-    onLinkArrival(connectRequest);
-  }, [connectRequest, visible]);
-
-  // The owner normally hides the sheet through onDismiss, which already
-  // released its state. Any other hide path must not strand a prepared test.
-  useEffect(() => {
-    if (wasVisible.current && !visible) onVisibilityLost();
-    wasVisible.current = visible;
-  }, [visible]);
-
   useEffect(() => {
     const controller = testController;
     const prepared = latestTestResult;
@@ -303,6 +289,24 @@ export function ProfileManagerSheet({ connectRequest, visible, onDismiss }: {
     setScreen('form');
     animateLayout();
   }
+
+  const openFirstConnection = useEffectEvent(() => {
+    if (!profiles.length && screen === 'list' && !busy) startAdd();
+  });
+  const onVisibilityLost = useEffectEvent(() => releaseSheetState());
+
+  useEffect(() => {
+    if (!visible || !connectRequest) return;
+    onLinkArrival(connectRequest);
+  }, [connectRequest, visible]);
+
+  // The owner normally hides the sheet through onDismiss, which already
+  // released its state. Any other hide path must not strand a prepared test.
+  useEffect(() => {
+    if (!wasVisible.current && visible && !connectRequest) openFirstConnection();
+    if (wasVisible.current && !visible) onVisibilityLost();
+    wasVisible.current = visible;
+  }, [visible, connectRequest]);
 
   function startEdit(profile: ConnectionProfile) {
     setPrefilled(false);
@@ -916,7 +920,13 @@ export function ProfileManagerSheet({ connectRequest, visible, onDismiss }: {
             </View>
           )}
           <View style={styles.formActions}>
-            <Pressable disabled={isBusy} onPress={backToList} style={styles.cancelButton}>
+            <Pressable disabled={isBusy} onPress={() => {
+              if (profiles.length) backToList();
+              else {
+                releaseSheetState();
+                onDismiss();
+              }
+            }} style={styles.cancelButton}>
               <Text style={styles.cancelButtonText}>{t('common.cancel')}</Text>
             </Pressable>
             {authKind !== 'mutual-tls' && (
@@ -1089,59 +1099,59 @@ const styles = createThemedStyleSheet({
   profileIconActive: { backgroundColor: palette.lime },
   profileCopy: { flex: 1, minWidth: 0 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  profileName: { flexShrink: 1, color: palette.ink, fontFamily: fonts.sans, fontSize: 14, fontWeight: '900' },
-  destinationBadge: { color: palette.limeDark, fontFamily: fonts.sans, fontSize: 7, fontWeight: '900', letterSpacing: 0.5 },
-  profileUrl: { color: palette.muted, fontFamily: fonts.sans, fontSize: 10, marginTop: 3 },
+  profileName: { flexShrink: 1, color: palette.ink, fontFamily: fonts.sans, fontSize: 14, fontWeight: '600' },
+  destinationBadge: { color: palette.limeDark, fontFamily: fonts.sans, fontSize: 7, fontWeight: '600', letterSpacing: 0.5 },
+  profileUrl: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, marginTop: 3 },
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5, marginTop: 11 },
-  metaText: { color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 10, fontWeight: '700' },
-  metaDot: { color: palette.faint, fontSize: 10 },
-  ownership: { color: palette.muted, fontFamily: fonts.sans, fontSize: 9, lineHeight: 14, marginTop: 5 },
-  destinationHint: { color: palette.limeDark, fontFamily: fonts.sans, fontSize: 9, lineHeight: 14, marginTop: 6, fontWeight: '700' },
+  metaText: { color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 13, fontWeight: '700' },
+  metaDot: { color: palette.faint, fontSize: 13 },
+  ownership: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18, marginTop: 5 },
+  destinationHint: { color: palette.limeDark, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18, marginTop: 6, fontWeight: '700' },
   rowActions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8, marginTop: 12 },
-  secondaryButton: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 13, borderRadius: radii.sm, backgroundColor: palette.canvas },
-  secondaryButtonText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 10, fontWeight: '900' },
+  secondaryButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 13, borderRadius: radii.sm, backgroundColor: palette.canvas },
+  secondaryButtonText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 14, fontWeight: '600' },
   primaryButton: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 12, paddingHorizontal: 18, borderRadius: radii.sm, backgroundColor: palette.lime },
-  primaryButtonText: { color: palette.accentInk, fontFamily: fonts.sans, fontSize: 12, fontWeight: '900' },
+  primaryButtonText: { color: palette.accentInk, fontFamily: fonts.sans, fontSize: 14, fontWeight: '600' },
   empty: { color: palette.muted, fontFamily: fonts.sans, fontSize: 12, lineHeight: 18, textAlign: 'center', paddingVertical: 28 },
-  error: { color: palette.danger, fontFamily: fonts.sans, fontSize: 11, lineHeight: 17, marginBottom: 10 },
-  notice: { color: palette.limeDark, fontFamily: fonts.sans, fontSize: 11, lineHeight: 17, marginBottom: 10, fontWeight: '700' },
+  error: { color: palette.danger, fontFamily: fonts.sans, fontSize: 13, lineHeight: 17, marginBottom: 10 },
+  notice: { color: palette.limeDark, fontFamily: fonts.sans, fontSize: 13, lineHeight: 17, marginBottom: 10, fontWeight: '700' },
   field: { marginTop: 12 },
-  fieldLabel: { color: palette.muted, fontFamily: fonts.sans, fontSize: 9, fontWeight: '900', letterSpacing: 0.8, marginBottom: 6, marginTop: 12 },
+  fieldLabel: { color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600', marginBottom: 6, marginTop: 12 },
   input: { minHeight: 50, color: palette.ink, fontFamily: fonts.sans, fontSize: 16, paddingHorizontal: 13, paddingVertical: 11, borderRadius: radii.sm, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.paperStrong },
-  hint: { color: palette.muted, fontFamily: fonts.sans, fontSize: 10, lineHeight: 15, marginTop: 6 },
+  hint: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18, marginTop: 6 },
   authOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
-  authOption: { minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 11, borderRadius: radii.sm, backgroundColor: palette.paper, borderWidth: 1, borderColor: palette.line },
+  authOption: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 11, borderRadius: radii.sm, backgroundColor: palette.paper, borderWidth: 1, borderColor: palette.line },
   authOptionSelected: { backgroundColor: palette.ink, borderColor: palette.ink },
-  authOptionText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 10, fontWeight: '800' },
+  authOptionText: { flexShrink: 1, color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
   authOptionTextSelected: { color: palette.paper },
   disabled: { opacity: 0.42 },
   callout: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, padding: 12, borderRadius: radii.sm, marginBottom: 10 },
   calloutWarning: { backgroundColor: palette.dangerSurface },
-  calloutText: { flex: 1, color: palette.danger, fontFamily: fonts.sans, fontSize: 10, lineHeight: 16, fontWeight: '700' },
+  calloutText: { flex: 1, color: palette.danger, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18, fontWeight: '700' },
   identityCard: { gap: 5, padding: 13, borderRadius: radii.sm, backgroundColor: palette.paper, marginTop: 12 },
-  identityLine: { color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 10, lineHeight: 15 },
+  identityLine: { color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18 },
   headerFields: { marginTop: 4 },
   testResult: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 13, borderRadius: radii.sm, backgroundColor: palette.limeSurface, marginTop: 14 },
   testResultCopy: { flex: 1, minWidth: 0 },
-  testResultTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 11, fontWeight: '900' },
-  testResultText: { color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 9, lineHeight: 14, marginTop: 2 },
+  testResultTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
+  testResultText: { color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18, marginTop: 2 },
   formActions: { flexDirection: 'row', gap: 8, marginTop: 16 },
   linkCard: { gap: 6, padding: 13, borderRadius: radii.sm, borderWidth: 1, borderColor: palette.lineStrong, backgroundColor: palette.paper, marginBottom: 4 },
   linkCardHeading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  linkCardTitle: { flex: 1, color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '900' },
+  linkCardTitle: { flex: 1, color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
   linkCardBody: { color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 12, lineHeight: 17 },
-  linkCardFootnote: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, lineHeight: 16 },
+  linkCardFootnote: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18 },
   linkTarget: { gap: 2, paddingVertical: 8, paddingHorizontal: 10, borderRadius: radii.sm, backgroundColor: palette.canvas },
-  linkTargetLabel: { color: palette.muted, fontFamily: fonts.sans, fontSize: 10, fontWeight: '900', letterSpacing: 0.6 },
+  linkTargetLabel: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
   linkTargetValue: { color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '700', lineHeight: 18 },
   pendingLink: { gap: 6, padding: 13, borderRadius: radii.sm, borderWidth: 1, borderColor: palette.lineStrong, backgroundColor: palette.limeSurface, marginBottom: 10 },
   pendingLinkActions: { flexDirection: 'row', gap: 8, marginTop: 6 },
   cancelButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, borderRadius: radii.sm, backgroundColor: palette.paper },
-  cancelButtonText: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, fontWeight: '800' },
+  cancelButtonText: { color: palette.muted, fontFamily: fonts.sans, fontSize: 14, fontWeight: '600' },
   testButton: { flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: radii.sm, backgroundColor: palette.mint },
-  testButtonText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 11, fontWeight: '900' },
+  testButtonText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 14, fontWeight: '600' },
   renameButton: { minHeight: 46, alignItems: 'center', justifyContent: 'center', marginTop: 8 },
-  renameButtonText: { color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 11, fontWeight: '800' },
+  renameButtonText: { color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 14, fontWeight: '600' },
   destructiveButton: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, marginTop: 7 },
-  destructiveButtonText: { color: palette.danger, fontFamily: fonts.sans, fontSize: 11, fontWeight: '800' },
+  destructiveButtonText: { color: palette.danger, fontFamily: fonts.sans, fontSize: 14, fontWeight: '600' },
 });

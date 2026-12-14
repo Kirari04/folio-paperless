@@ -1,12 +1,13 @@
-import { ArrowLeft, RefreshCw, RotateCcw, Trash2 } from 'lucide-react-native';
+import { RefreshCw, RotateCcw, Trash2 } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { ScreenHeader } from '@/components/screen-header';
 import { AppShell } from '@/components/app-shell';
 import { MotionPressable as Pressable, animateLayout, hapticFeedback } from '@/components/motion';
 import { PaperThumbnail } from '@/components/paper-thumbnail';
-import { createThemedStyleSheet, fonts, maxContentWidth, palette, radii } from '@/constants/theme';
+import { createThemedStyleSheet, fonts, palette, radii } from '@/constants/theme';
 import { useApp } from '@/context/app-context';
 import { useI18n } from '@/context/ui-preferences-context';
 import { presentRuntimeError } from '@/i18n/error-presentation';
@@ -96,25 +97,15 @@ function TrashContent() {
   return (
     <View style={styles.root}>
       <SafeAreaView edges={['top']} style={styles.safe}>
-        <View style={styles.header}>
-          <Pressable accessibilityLabel={t('trash.goBack')} onPress={() => router.back()} style={styles.headerButton}>
-            <ArrowLeft color={palette.ink} size={21} />
-          </Pressable>
-          <Text style={styles.headerTitle}>{t('trash.recentlyDeleted')}</Text>
-          <Pressable accessibilityLabel={t('trash.refresh')} onPress={reload} style={styles.headerButton}>
+        <ScreenHeader title={t('trash.recentlyDeleted')} backLabel={t('trash.goBack')} onBack={router.back}>
+          <Pressable accessibilityLabel={t('trash.refresh')} disabled={loading || !!busyId} onPress={reload} style={styles.headerButton}>
             <RefreshCw color={palette.ink} size={19} />
           </Pressable>
-        </View>
+      </ScreenHeader>
       </SafeAreaView>
 
       <AppShell contentStyle={styles.content} safeTop={false} showNav={false} showDemoBanner={false}>
-        <View style={styles.intro}>
-          <Text style={styles.title}>{t('trash.title')}</Text>
-          <Text style={styles.copy}>
-            {t('trash.intro')}
-          </Text>
-        </View>
-
+        {connected && !!documents.length && <Text style={styles.copy}>{t('trash.intro')}</Text>}
         {!connected ? (
           <View style={styles.empty}>
             <Trash2 color={palette.ink} size={28} />
@@ -134,7 +125,7 @@ function TrashContent() {
                   ? t('trash.summaryOne')
                   : t('trash.summaryMany', { count: formatNumber(documents.length) })}
               </Text>
-              <Pressable haptic="warning" onPress={() => confirmEmpty()}>
+              <Pressable disabled={!!busyId} style={styles.emptyButton} haptic="warning" onPress={() => confirmEmpty()}>
                 <Text style={styles.emptyAll}>{t('trash.empty')}</Text>
               </Pressable>
             </View>
@@ -151,7 +142,7 @@ function TrashContent() {
                     </Text>
                     <View style={styles.actions}>
                       <Pressable
-                        disabled={busyId === document.id}
+                        disabled={!!busyId}
                         haptic="confirm"
                         onPress={() => restore(document)}
                         style={styles.restoreButton}>
@@ -161,6 +152,7 @@ function TrashContent() {
                         <Text style={styles.restoreText}>{t('trash.restore')}</Text>
                       </Pressable>
                       <Pressable
+                        disabled={!!busyId}
                         haptic="warning"
                         onPress={() => confirmEmpty([document.id])}
                         style={styles.eraseButton}>
@@ -190,30 +182,27 @@ function TrashContent() {
 const styles = createThemedStyleSheet({
   root: { flex: 1, backgroundColor: palette.canvas },
   safe: { backgroundColor: palette.canvas },
-  header: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', height: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20 },
-  headerButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.paper, borderWidth: 1, borderColor: palette.line },
-  headerTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '800' },
+  headerButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   content: { paddingTop: 14 },
-  intro: { marginBottom: 22 },
-  title: { color: palette.ink, fontFamily: fonts.serif, fontSize: 36, fontWeight: '600', letterSpacing: -0.8 },
-  copy: { maxWidth: 380, color: palette.muted, fontFamily: fonts.sans, fontSize: 13, lineHeight: 20, marginTop: 6 },
+  copy: { marginBottom: 14, color: palette.muted, fontFamily: fonts.sans, fontSize: 13, lineHeight: 20, marginTop: 6 },
   summary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 11 },
-  summaryText: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, fontWeight: '700' },
-  emptyAll: { color: palette.danger, fontFamily: fonts.sans, fontSize: 11, fontWeight: '900' },
+  summaryText: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, fontWeight: '700' },
+  emptyButton: { minHeight: 44, justifyContent: 'center' },
+  emptyAll: { color: palette.danger, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
   list: { gap: 9 },
-  documentRow: { flexDirection: 'row', gap: 13, padding: 13, borderRadius: radii.lg, backgroundColor: palette.paper },
+  documentRow: { flexDirection: 'row', gap: 13, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: palette.line },
   documentCopy: { flex: 1, minWidth: 0 },
-  documentTitle: { color: palette.ink, fontFamily: fonts.serif, fontSize: 17, lineHeight: 21, fontWeight: '600' },
-  documentMeta: { color: palette.muted, fontFamily: fonts.sans, fontSize: 10, marginTop: 4 },
-  actions: { flexDirection: 'row', gap: 7, marginTop: 11 },
-  restoreButton: { height: 34, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 11, borderRadius: radii.sm, backgroundColor: palette.lime },
-  restoreText: { color: palette.accentInk, fontFamily: fonts.sans, fontSize: 10, fontWeight: '900' },
-  eraseButton: { height: 34, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 11, borderRadius: radii.sm, backgroundColor: palette.rose },
-  eraseText: { color: palette.danger, fontFamily: fonts.sans, fontSize: 10, fontWeight: '900' },
-  empty: { alignItems: 'center', paddingHorizontal: 30, paddingVertical: 52, borderRadius: radii.lg, backgroundColor: palette.paper },
-  emptyTitle: { color: palette.ink, fontFamily: fonts.serif, fontSize: 23, fontWeight: '600', marginTop: 13 },
-  emptyCopy: { maxWidth: 300, color: palette.muted, fontFamily: fonts.sans, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 6 },
+  documentTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 17, lineHeight: 21, fontWeight: '600' },
+  documentMeta: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, marginTop: 4 },
+  actions: { flexWrap: 'wrap', flexDirection: 'row', gap: 7, marginTop: 11 },
+  restoreButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 11, borderRadius: radii.sm, backgroundColor: palette.lime },
+  restoreText: { color: palette.accentInk, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
+  eraseButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 11, borderRadius: radii.sm, backgroundColor: palette.rose },
+  eraseText: { color: palette.danger, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
+  empty: { alignItems: 'center', paddingHorizontal: 30, paddingVertical: 52 },
+  emptyTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 23, fontWeight: '600', marginTop: 13 },
+  emptyCopy: { maxWidth: 300, color: palette.muted, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18, textAlign: 'center', marginTop: 6 },
   loading: { alignItems: 'center', paddingVertical: 56 },
-  loadingText: { color: palette.muted, fontFamily: fonts.sans, fontSize: 11, marginTop: 11 },
-  error: { color: palette.danger, fontFamily: fonts.sans, fontSize: 11, lineHeight: 16, marginTop: 14 },
+  loadingText: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, marginTop: 11 },
+  error: { color: palette.danger, fontFamily: fonts.sans, fontSize: 13, lineHeight: 16, marginTop: 14 },
 });

@@ -96,6 +96,7 @@ import {
   createPersistentBulkOperationTask,
   createUncorrelatedPdfOperationTask,
   nextAutomaticRetryAt,
+  taskGroup,
   prepareFailedBulkOutcomesForRetry,
   transitionTask,
 } from '@/lib/task-policy';
@@ -366,7 +367,6 @@ type AppContextValue = {
   preferencesReady: boolean;
   clearOperationError: () => void;
   approveDocument: (id: string) => Promise<void>;
-  deferDocument: (id: string) => void;
   connect: (credentials: PaperlessCredentials) => Promise<void>;
   testConnectionProfile: (
     draft: ConnectionProfileDraft,
@@ -861,7 +861,7 @@ function titleForTask(task: PersistentTask) {
 }
 
 function taskPlaceholder(task: PersistentTask): DocumentItem {
-  const failed = task.stage === 'failed' || task.stage === 'submission-uncertain';
+  const failed = taskGroup(task) === 'failed';
   const canceled = task.stage === 'canceled';
   const title = titleForTask(task);
   return {
@@ -2737,14 +2737,6 @@ export function AppProvider({ children }: PropsWithChildren) {
     [catalog.tags, documents, updateDocument],
   );
 
-  const deferDocument = useCallback((id: string) => {
-    setDocuments((current) => {
-      const deferred = current.find((document) => document.id === id);
-      if (!deferred) return current;
-      return [...current.filter((document) => document.id !== id), deferred];
-    });
-  }, []);
-
   const loadDocumentDetails = useCallback(
     async (id: string) => {
       const cached = documentDetailsRef.current[id];
@@ -4116,7 +4108,6 @@ export function AppProvider({ children }: PropsWithChildren) {
       preferencesReady,
       clearOperationError: () => setOperationError(null),
       approveDocument,
-      deferDocument,
       connect,
       testConnectionProfile,
       discardConnectionProfileTest,
@@ -4183,7 +4174,6 @@ export function AppProvider({ children }: PropsWithChildren) {
       creationCapabilities,
       credentials,
       createCatalogOption,
-      deferDocument,
       deleteDocument,
       disconnect,
       documents,

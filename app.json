@@ -64,7 +64,7 @@
         "android.permission.REQUEST_INSTALL_PACKAGES"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#17231B",
+        "backgroundColor": "#162422",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
@@ -88,11 +88,11 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#111713",
+          "backgroundColor": "#101716",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 128,
           "dark": {
-            "backgroundColor": "#111713",
+            "backgroundColor": "#101716",
             "image": "./assets/images/splash-icon.png"
           }
         }
@@ -128,7 +128,7 @@
       [
         "./plugins/withLocalNotifications",
         {
-          "color": "#17231B"
+          "color": "#162422"
         }
       ],
       [

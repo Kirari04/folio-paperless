@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
+import { isSubmittingUpload, summarizeBatch, taskGroup } from '../src/lib/task-policy.ts';
 import { MemoryFolioRepository } from '../src/lib/memory-repository.ts';
 import { TaskCenterService, projectTask, taskResultRouteId } from '../src/lib/task-center.ts';
 
@@ -258,4 +259,31 @@ test('Task Center projects exact bulk outcomes and retries failed items only', a
     'succeeded', 'pending',
   ]);
   assert.equal(result.task.result.bulkOutcomes[1].paperlessTaskId, undefined);
+});
+
+test('task filters keep uncertain uploads visible and distinguish canceled work from success', () => {
+  const tasks = ['preparing', 'queued', 'uploading', 'processing', 'submission-uncertain', 'failed', 'ready', 'canceled']
+    .map((stage) => task({ stage }));
+  const summary = summarizeBatch(tasks);
+  const inGroup = (group) => tasks.filter((item) => taskGroup(item) === group).map((item) => item.stage);
+  assert.deepEqual(inGroup('failed'), ['submission-uncertain', 'failed']);
+  assert.deepEqual(inGroup('history'), ['ready', 'canceled']);
+  assert.equal(inGroup('active').length, summary.active);
+  assert.equal(inGroup('failed').length, summary.failed);
+  assert.equal(inGroup('history').length, summary.succeeded + summary.canceled);
+});
+
+test('live upload submissions show progress without allowing a second submission', () => {
+  const sending = task({
+    kind: 'upload', stage: 'submission-uncertain', leaseOwner: 'worker',
+    leaseExpiresAt: new Date(Date.now() + 60000).toISOString(),
+  });
+  assert.equal(taskGroup(sending), 'active');
+  assert.equal(projectTask(sending).actions.resubmit, false);
+  assert.equal(projectTask(sending).serverAcceptance, 'unknown');
+  assert.equal(isSubmittingUpload(sending, Date.parse(sending.leaseExpiresAt)), false);
+  const interrupted = { ...sending, leaseOwner: undefined, leaseExpiresAt: undefined };
+  assert.equal(taskGroup(interrupted), 'failed');
+  assert.equal(projectTask(interrupted).actions.retry, false);
+  assert.equal(projectTask(interrupted).actions.resubmit, true);
 });
