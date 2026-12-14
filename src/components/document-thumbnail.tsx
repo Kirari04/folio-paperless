@@ -5,6 +5,8 @@ import {
   PAPER_THUMBNAIL_ASPECT_RATIO,
 } from '@/components/paper-thumbnail';
 import { SecureDocumentThumbnail } from '@/components/secure-document-thumbnail';
+import { resolveThemedPalette } from '@/constants/theme';
+import { useI18n } from '@/context/ui-preferences-context';
 import { useDocumentThumbnailAccess } from '@/context/document-thumbnail-context';
 import { allowsRealDocumentThumbnail } from '@/lib/document-thumbnail-policy';
 import type { DocumentItem } from '@/types/document';
@@ -26,15 +28,18 @@ export function DocumentThumbnail({
   width?: number;
 }) {
   const access = useDocumentThumbnailAccess();
+  const { colorScheme } = useI18n();
   const frame = useMemo(
     () => ({
       width,
       height: width * PAPER_THUMBNAIL_ASPECT_RATIO,
-      borderRadius: width * 0.2,
+      borderRadius: width * 0.1,
+      borderWidth: 1,
+      borderColor: resolveThemedPalette(colorScheme).line,
       overflow: 'hidden' as const,
       backgroundColor: document.color,
     }),
-    [document.color, width],
+    [colorScheme, document.color, width],
   );
   const illustration = <PaperThumbnail document={document} width={width} />;
   const allowed = allowsRealDocumentThumbnail({

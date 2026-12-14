@@ -242,15 +242,15 @@ const styles = createThemedStyleSheet({
   },
   title: {
     color: palette.ink,
-    fontFamily: fonts.serif,
-    fontSize: 27,
+    fontFamily: fonts.sans,
+    fontSize: 22,
     fontWeight: '600',
   },
   subtitle: {
     marginTop: 3,
     color: palette.muted,
     fontFamily: fonts.sans,
-    fontSize: 11,
+    fontSize: 13,
     lineHeight: 16,
   },
   closeButton: {

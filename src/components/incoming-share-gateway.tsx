@@ -245,9 +245,9 @@ function NativeIncomingShareGateway() {
                       </View>
                       <View style={styles.profileCopy}>
                         <Text numberOfLines={1} style={styles.profileName}>{profile.displayName}</Text>
-                        <Text numberOfLines={1} style={styles.profileUrl}>{profile.serverUrl}</Text>
+                        <Text style={styles.profileUrl}>{profile.serverUrl}</Text>
+                        {active && <Text style={styles.activeLabel}>{t('profiles.activeDestination')}</Text>}
                       </View>
-                      {active && <Text style={styles.activeLabel}>{t('profiles.activeDestination')}</Text>}
                     </Pressable>
                   );
                 }) : (
@@ -318,7 +318,7 @@ const styles = createThemedStyleSheet({
     backgroundColor: palette.lime,
   },
   sheetHeading: { flex: 1, minWidth: 0 },
-  sheetTitle: { color: palette.ink, fontFamily: fonts.serif, fontSize: 22, fontWeight: '700' },
+  sheetTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 22, fontWeight: '700' },
   sheetCopy: { marginTop: 4, color: palette.muted, fontFamily: fonts.sans, fontSize: 12, lineHeight: 18 },
   closeButton: {
     width: 40,
@@ -333,7 +333,7 @@ const styles = createThemedStyleSheet({
     color: palette.danger,
     fontFamily: fonts.sans,
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '600',
     lineHeight: 18,
     borderRadius: radii.sm,
     backgroundColor: palette.dangerSurface,
@@ -362,9 +362,9 @@ const styles = createThemedStyleSheet({
   },
   profileIconActive: { backgroundColor: palette.lime },
   profileCopy: { flex: 1, minWidth: 0 },
-  profileName: { color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '900' },
-  profileUrl: { marginTop: 2, color: palette.muted, fontFamily: fonts.sans, fontSize: 10 },
-  activeLabel: { color: palette.limeDark, fontFamily: fonts.sans, fontSize: 9, fontWeight: '900' },
+  profileName: { color: palette.ink, fontFamily: fonts.sans, fontSize: 16, fontWeight: '600' },
+  profileUrl: { marginTop: 2, color: palette.muted, fontFamily: fonts.sans, fontSize: 13 },
+  activeLabel: { marginTop: 4, color: palette.limeDark, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
   discardButton: {
     minHeight: 46,
     flexDirection: 'row',
@@ -374,7 +374,7 @@ const styles = createThemedStyleSheet({
     borderRadius: radii.md,
     backgroundColor: palette.dangerSurface,
   },
-  discardText: { color: palette.danger, fontFamily: fonts.sans, fontSize: 12, fontWeight: '900' },
+  discardText: { color: palette.danger, fontFamily: fonts.sans, fontSize: 12, fontWeight: '600' },
   banner: {
     position: 'absolute',
     right: 18,
@@ -390,7 +390,7 @@ const styles = createThemedStyleSheet({
     color: palette.danger,
     fontFamily: fonts.sans,
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '600',
     lineHeight: 18,
   },
 });

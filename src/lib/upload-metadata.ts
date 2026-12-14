@@ -69,10 +69,12 @@ export function uploadMetadataFieldProvenance(
     inherited: (keyof UploadMetadataDraft)[];
     overridden: (keyof UploadMetadataDraft)[];
   }>((result, field) => {
-    const target = JSON.stringify(current[field]) === JSON.stringify(inherited[field])
-      ? result.inherited
-      : result.overridden;
-    target.push(field);
+    const value = inherited[field];
+    if (JSON.stringify(current[field]) !== JSON.stringify(value)) {
+      result.overridden.push(field);
+    } else if (Array.isArray(value) ? value.some((item) => item.value.state !== 'unset') : value.state !== 'unset') {
+      result.inherited.push(field);
+    }
     return result;
   }, { inherited: [], overridden: [] });
 }

@@ -240,17 +240,20 @@ function shiftIntegerRule(value: string | null, amount: number) {
   return String(parsed + amount);
 }
 
-function sortFromSavedView(view: PaperlessSavedView): LibrarySortOrder {
+export function sortFromSavedView(view: {
+  sortField: string | null;
+  sortReverse: boolean;
+}): LibrarySortOrder | null {
   const reverse = view.sortReverse;
-  switch (view.sortField.replace(/^-/, '')) {
+  switch (view.sortField?.replace(/^-/, '')) {
     case 'created': return reverse ? 'created-desc' : 'created-asc';
     case 'title': return reverse ? 'title-desc' : 'title-asc';
     case 'correspondent':
     case 'correspondent__name': return 'correspondent-asc';
     case 'document_type':
     case 'document_type__name': return 'document-type-asc';
-    case 'added':
-    default: return reverse ? 'added-desc' : 'added-asc';
+    case 'added': return reverse ? 'added-desc' : 'added-asc';
+    default: return null;
   }
 }
 
@@ -583,7 +586,7 @@ export function savedViewToLibraryState(view: PaperlessSavedView, catalog: Paper
     query,
     queryRuleType,
     extraRules,
-    sortOrder: sortFromSavedView(view),
+    sortOrder: sortFromSavedView(view) ?? (view.sortReverse ? 'added-desc' : 'added-asc'),
   };
   return {
     ...state,

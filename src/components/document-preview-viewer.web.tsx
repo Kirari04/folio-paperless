@@ -285,7 +285,7 @@ const styles = createThemedStyleSheet({
     color: palette.ink,
     fontFamily: fonts.sans,
     fontSize: 16,
-    fontWeight: '800',
+    fontWeight: '600',
     textAlign: 'center',
   },
   offlineCopy: {
@@ -309,7 +309,7 @@ const styles = createThemedStyleSheet({
     color: palette.accentInk,
     fontFamily: fonts.sans,
     fontSize: 12,
-    fontWeight: '900',
+    fontWeight: '600',
   },
   notice: {
     alignItems: 'center',

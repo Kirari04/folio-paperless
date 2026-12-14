@@ -1,6 +1,6 @@
-import { Check } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronRight } from 'lucide-react-native';
 import { useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { KeyboardSheet, type KeyboardSheetHandle } from '@/components/keyboard-sheet';
 import { MotionPressable as Pressable } from '@/components/motion';
@@ -52,6 +52,7 @@ export function SavedViewEditorSheet({
     { value: 'smallCards', label: t('savedViewEditor.smallCards') },
     { value: 'largeCards', label: t('savedViewEditor.largeCards') },
   ] as const;
+  const [showOptions, setShowOptions] = useState(false);
   const [name, setName] = useState(initialName);
   const [displayMode, setDisplayMode] = useState(initialPresentation?.displayMode ?? 'table');
   const [pageSize, setPageSize] = useState(initialPresentation?.pageSize ? String(initialPresentation.pageSize) : '50');
@@ -73,6 +74,7 @@ export function SavedViewEditorSheet({
     try {
       const parsedPageSize = Number(pageSize);
       if (presentationCapabilities?.pageSize && (!Number.isInteger(parsedPageSize) || parsedPageSize < 1 || parsedPageSize > 1000)) {
+        setShowOptions(true);
         throw new Error(t('savedViewEditor.pageSizeError'));
       }
       const presentation: SavedViewPresentationEdit = {
@@ -113,105 +115,117 @@ export function SavedViewEditorSheet({
       subtitle={t('savedViewEditor.subtitle')}
       title={title}
       visible={visible}>
-      {unsupportedRules && (
-        <View style={styles.warning}>
-          <Text style={styles.warningTitle}>{t('savedViewEditor.unsupportedTitle')}</Text>
-          <Text style={styles.warningCopy}>
-            {t('savedViewEditor.unsupportedCopy')}
-          </Text>
-        </View>
-      )}
-      <Text style={styles.label}>{t('savedViewEditor.name')}</Text>
-      <TextInput
-        accessibilityLabel={t('savedViewEditor.nameLabel')}
-        autoCapitalize="sentences"
-        autoCorrect
-        autoFocus
-        editable={!busy}
-        maxLength={128}
-        onChangeText={setName}
-        onSubmitEditing={() => void save()}
-        placeholder={t('savedViewEditor.namePlaceholder')}
-        placeholderTextColor={palette.faint}
-        returnKeyType="done"
-        selectTextOnFocus={mode !== 'create'}
-        style={styles.input}
-        value={name}
-      />
-      {hasPresentationControls && (
-        <View style={styles.presentation}>
-          <Text style={styles.presentationTitle}>{t('savedViewEditor.presentation')}</Text>
-          <Text style={styles.presentationCopy}>{t('savedViewEditor.presentationCopy', { count: formatNumber(displayFields.length) })}</Text>
-          {presentationCapabilities?.displayMode && (
-            <>
-              <Text style={styles.label}>{t('savedViewEditor.displayMode')}</Text>
-              <View accessibilityRole="radiogroup" style={styles.modeRow}>
-                {!displayModes.some((option) => option.value === displayMode) && (
-                  <Pressable accessibilityRole="radio" accessibilityState={{ checked: true }} style={[styles.mode, styles.modeActive]}>
-                    <Text style={[styles.modeText, styles.modeTextActive]}>{t('savedViewEditor.serverMode', { mode: displayMode })}</Text>
-                  </Pressable>
-                )}
-                {displayModes.map((option) => (
-                  <Pressable accessibilityRole="radio" accessibilityState={{ checked: displayMode === option.value }} key={option.value} onPress={() => setDisplayMode(option.value)} style={[styles.mode, displayMode === option.value && styles.modeActive]}>
-                    <Text style={[styles.modeText, displayMode === option.value && styles.modeTextActive]}>{option.label}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            </>
-          )}
-          {presentationCapabilities?.displayFields && (
-            <>
-              <Text style={styles.label}>{t('savedViewEditor.displayFields')}</Text>
-              <View style={styles.modeRow}>
-                {displayFieldOptions.map((option) => {
-                  const selected = displayFields.includes(option.value);
-                  return (
-                    <Pressable
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: selected }}
-                      key={option.value}
-                      onPress={() => setDisplayFields((current) => selected
-                        ? current.filter((value) => value !== option.value)
-                        : [...current, option.value])}
-                      style={[styles.mode, selected && styles.modeActive]}>
-                      {selected && <Check color={palette.paper} size={13} />}
-                      <Text style={[styles.modeText, selected && styles.modeTextActive]}>{option.label}</Text>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.form}>
+        {unsupportedRules && (
+          <View style={styles.warning}>
+            <Text style={styles.warningTitle}>{t('savedViewEditor.unsupportedTitle')}</Text>
+            <Text style={styles.warningCopy}>
+              {t('savedViewEditor.unsupportedCopy')}
+            </Text>
+          </View>
+        )}
+        <Text style={styles.label}>{t('savedViewEditor.name')}</Text>
+        <TextInput
+          accessibilityLabel={t('savedViewEditor.nameLabel')}
+          autoCapitalize="sentences"
+          autoCorrect
+          autoFocus
+          editable={!busy}
+          maxLength={128}
+          onChangeText={setName}
+          onSubmitEditing={() => void save()}
+          placeholder={t('savedViewEditor.namePlaceholder')}
+          placeholderTextColor={palette.faint}
+          returnKeyType="done"
+          selectTextOnFocus
+          style={styles.input}
+          value={name}
+        />
+        {hasPresentationControls && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showOptions }}
+            onPress={() => setShowOptions((open) => !open)}
+            style={styles.options}>
+            <Text style={styles.presentationTitle}>{t('savedViewEditor.presentation')}</Text>
+            {showOptions ? <ChevronDown color={palette.limeDark} size={18} /> : <ChevronRight color={palette.limeDark} size={18} />}
+          </Pressable>
+        )}
+        {hasPresentationControls && showOptions && (
+          <View style={styles.presentation}>
+            {presentationCapabilities?.displayMode && (
+              <>
+                <Text style={styles.label}>{t('savedViewEditor.displayMode')}</Text>
+                <View accessibilityRole="radiogroup" style={styles.modeRow}>
+                  {!displayModes.some((option) => option.value === displayMode) && (
+                    <Pressable accessibilityRole="radio" accessibilityState={{ checked: true }} style={[styles.mode, styles.modeActive]}>
+                      <Text style={[styles.modeText, styles.modeTextActive]}>{t('savedViewEditor.serverMode', { mode: displayMode })}</Text>
                     </Pressable>
-                  );
-                })}
-                {opaqueDisplayFields.map((value) => (
-                  <View key={value} style={[styles.mode, styles.modeLocked]}>
-                    <Text style={styles.modeText}>{t('savedViewEditor.serverField', { field: value })}</Text>
-                  </View>
-                ))}
-              </View>
-              {!!opaqueDisplayFields.length && (
-                <Text style={styles.presentationCopy}>{t('savedViewEditor.serverFieldsPreserved')}</Text>
-              )}
-            </>
-          )}
-          {presentationCapabilities?.pageSize && (
-            <>
-              <Text style={styles.label}>{t('savedViewEditor.pageSize')}</Text>
-              <TextInput accessibilityLabel={t('savedViewEditor.pageSizeLabel')} editable={!busy} inputMode="numeric" onChangeText={setPageSize} placeholder="50" placeholderTextColor={palette.faint} style={styles.input} value={pageSize} />
-            </>
-          )}
-          {presentationCapabilities?.showOnDashboard && (
-            <BooleanField
-              label={t('savedViewEditor.showOnDashboard')}
-              onPress={() => setShowOnDashboard((current) => !current)}
-              selected={showOnDashboard}
-            />
-          )}
-          {presentationCapabilities?.showInSidebar && (
-            <BooleanField
-              label={t('savedViewEditor.showInSidebar')}
-              onPress={() => setShowInSidebar((current) => !current)}
-              selected={showInSidebar}
-            />
-          )}
-        </View>
-      )}
+                  )}
+                  {displayModes.map((option) => (
+                    <Pressable accessibilityRole="radio" accessibilityState={{ checked: displayMode === option.value }} key={option.value} onPress={() => setDisplayMode(option.value)} style={[styles.mode, displayMode === option.value && styles.modeActive]}>
+                      <Text style={[styles.modeText, displayMode === option.value && styles.modeTextActive]}>{option.label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </>
+            )}
+            {presentationCapabilities?.displayFields && (
+              <>
+                <Text style={styles.label}>
+                  {t('savedViewEditor.displayFields')} · {formatNumber(displayFields.length)}
+                </Text>
+                <View style={styles.modeRow}>
+                  {displayFieldOptions.map((option) => {
+                    const selected = displayFields.includes(option.value);
+                    return (
+                      <Pressable
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: selected }}
+                        key={option.value}
+                        onPress={() => setDisplayFields((current) => selected
+                          ? current.filter((value) => value !== option.value)
+                          : [...current, option.value])}
+                        style={[styles.mode, selected && styles.modeActive]}>
+                        {selected && <Check color={palette.paper} size={13} />}
+                        <Text style={[styles.modeText, selected && styles.modeTextActive]}>{option.label}</Text>
+                      </Pressable>
+                    );
+                  })}
+                  {opaqueDisplayFields.map((value) => (
+                    <View key={value} style={[styles.mode, styles.modeLocked]}>
+                      <Text style={styles.modeText}>{t('savedViewEditor.serverField', { field: value })}</Text>
+                    </View>
+                  ))}
+                </View>
+                {!!opaqueDisplayFields.length && (
+                  <Text style={styles.presentationCopy}>{t('savedViewEditor.serverFieldsPreserved')}</Text>
+                )}
+              </>
+            )}
+            {presentationCapabilities?.pageSize && (
+              <>
+                <Text style={styles.label}>{t('savedViewEditor.pageSize')}</Text>
+                <TextInput accessibilityLabel={t('savedViewEditor.pageSizeLabel')} editable={!busy} inputMode="numeric" onChangeText={setPageSize} placeholder="50" placeholderTextColor={palette.faint} style={styles.input} value={pageSize} />
+              </>
+            )}
+            {presentationCapabilities?.showOnDashboard && (
+              <BooleanField
+                label={t('savedViewEditor.showOnDashboard')}
+                onPress={() => setShowOnDashboard((current) => !current)}
+                selected={showOnDashboard}
+              />
+            )}
+            {presentationCapabilities?.showInSidebar && (
+              <BooleanField
+                label={t('savedViewEditor.showInSidebar')}
+                onPress={() => setShowInSidebar((current) => !current)}
+                selected={showInSidebar}
+              />
+            )}
+          </View>
+        )}
+      </ScrollView>
       {!!error && <Text accessibilityLiveRegion="assertive" style={styles.error}>{error}</Text>}
       <Pressable
         accessibilityRole="button"
@@ -244,26 +258,28 @@ function BooleanField({ label, onPress, selected }: { label: string; onPress: ()
 
 const styles = createThemedStyleSheet({
   warning: { padding: 13, borderRadius: radii.md, backgroundColor: palette.dangerSurface, marginBottom: 14 },
-  warningTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 12, fontWeight: '900' },
-  warningCopy: { color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 11, lineHeight: 16, marginTop: 3 },
-  label: { color: palette.muted, fontFamily: fonts.sans, fontSize: 10, fontWeight: '900', letterSpacing: 0.6, marginBottom: 7 },
+  warningTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 14, fontWeight: '600' },
+  warningCopy: { color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18, marginTop: 3 },
+  label: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600', marginBottom: 7 },
   input: { minHeight: 54, color: palette.ink, fontFamily: fonts.sans, fontSize: 15, paddingHorizontal: 15, borderRadius: radii.md, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.paper },
-  presentation: { gap: 9, padding: 13, marginTop: 13, borderRadius: radii.lg, backgroundColor: palette.paperStrong },
-  presentationTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 12, fontWeight: '900' },
-  presentationCopy: { color: palette.muted, fontFamily: fonts.sans, fontSize: 10, lineHeight: 15, marginBottom: 3 },
+  form: { paddingTop: 16, paddingBottom: 4 },
+  options: { flexDirection: 'row', alignItems: 'center', minHeight: 52, marginTop: 6, gap: 8 },
+  presentation: { gap: 10, padding: 13, borderRadius: radii.lg, backgroundColor: palette.paperStrong },
+  presentationTitle: { flex: 1, color: palette.limeDark, fontFamily: fonts.sans, fontSize: 15, fontWeight: '600' },
+  presentationCopy: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18, marginBottom: 3 },
   modeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   mode: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 11, borderRadius: radii.pill, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.paper },
   modeActive: { borderColor: palette.ink, backgroundColor: palette.ink },
   modeLocked: { borderStyle: 'dashed' },
-  modeText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 10, fontWeight: '800' },
+  modeText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
   modeTextActive: { color: palette.paper },
-  error: { color: palette.danger, fontFamily: fonts.sans, fontSize: 12, lineHeight: 17, marginTop: 9 },
+  error: { color: palette.danger, fontFamily: fonts.sans, fontSize: 14, lineHeight: 17, marginTop: 9 },
   save: { minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 14, borderRadius: radii.md, backgroundColor: palette.lime },
-  saveText: { color: palette.accentInk, fontFamily: fonts.sans, fontSize: 13, fontWeight: '900' },
+  saveText: { color: palette.accentInk, fontFamily: fonts.sans, fontSize: 14, fontWeight: '600' },
   disabled: { opacity: 0.45 },
   booleanField: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 4 },
   checkBox: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center', borderRadius: 7, borderWidth: 1, borderColor: palette.lineStrong, backgroundColor: palette.paper },
   checkBoxActive: { borderColor: palette.ink, backgroundColor: palette.ink },
-  booleanLabel: { flex: 1, color: palette.ink, fontFamily: fonts.sans, fontSize: 12, fontWeight: '800' },
+  booleanLabel: { flex: 1, color: palette.ink, fontFamily: fonts.sans, fontSize: 14, fontWeight: '600' },
   bottomSpace: { height: 18 },
 });

@@ -1,25 +1,25 @@
 :root {
   color-scheme: light dark;
-  --folio-canvas: #f3f0e8;
-  --folio-paper: #fffdf8;
+  --folio-canvas: #f6f8f8;
+  --folio-paper: #ffffff;
   --folio-paper-strong: #ffffff;
-  --folio-ink: #17231b;
-  --folio-ink-soft: #354139;
-  --folio-muted: #59625b;
-  --folio-faint: #626b64;
-  --folio-line: #d8d2c5;
-  --folio-line-strong: #817a70;
-  --folio-lime: #d8f678;
-  --folio-lime-surface: #effbcb;
-  --folio-lime-dark: #526c1e;
-  --folio-mint: #cde8d4;
+  --folio-ink: #162422;
+  --folio-ink-soft: #354440;
+  --folio-muted: #546360;
+  --folio-faint: #64716f;
+  --folio-line: #dde4e2;
+  --folio-line-strong: #788684;
+  --folio-lime: #91e2c3;
+  --folio-lime-surface: #e2f4ed;
+  --folio-lime-dark: #10674f;
+  --folio-mint: #d9efe7;
   --folio-apricot: #f2b486;
   --folio-lavender: #d8d2f1;
   --folio-sky: #c9e1eb;
   --folio-rose: #edc7c1;
   --folio-danger: #963f35;
   --folio-danger-surface: #f7e8e5;
-  --folio-viewer-surface: #e7e2d8;
+  --folio-viewer-surface: #e9efed;
   --folio-black: #111713;
   --folio-on-dark: #fffdf8;
   --font-display:
@@ -33,51 +33,51 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-folio-theme='light']) {
-    --folio-canvas: #111713;
-    --folio-paper: #1a211c;
-    --folio-paper-strong: #222b24;
-    --folio-ink: #f4f1e9;
-    --folio-ink-soft: #d4d9d2;
-    --folio-muted: #b2bab3;
-    --folio-faint: #a3aba4;
-    --folio-line: #39433d;
-    --folio-line-strong: #718077;
-    --folio-lime: #c8ea64;
-    --folio-lime-surface: #303c20;
-    --folio-lime-dark: #b8d957;
-    --folio-mint: #294638;
+    --folio-canvas: #101716;
+    --folio-paper: #192220;
+    --folio-paper-strong: #222e2b;
+    --folio-ink: #f2f7f5;
+    --folio-ink-soft: #d2dfdb;
+    --folio-muted: #b1c1bc;
+    --folio-faint: #a4b5af;
+    --folio-line: #303e3a;
+    --folio-line-strong: #748881;
+    --folio-lime: #83dcb7;
+    --folio-lime-surface: #203d33;
+    --folio-lime-dark: #88e2c0;
+    --folio-mint: #224438;
     --folio-apricot: #643f2c;
     --folio-lavender: #3d3859;
     --folio-sky: #294753;
     --folio-rose: #5c3735;
     --folio-danger: #f0a096;
     --folio-danger-surface: #402522;
-    --folio-viewer-surface: #171d19;
+    --folio-viewer-surface: #141c1a;
   }
 }
 
 :root[data-folio-theme='dark'] {
   color-scheme: dark;
-  --folio-canvas: #111713;
-  --folio-paper: #1a211c;
-  --folio-paper-strong: #222b24;
-  --folio-ink: #f4f1e9;
-  --folio-ink-soft: #d4d9d2;
-  --folio-muted: #b2bab3;
-  --folio-faint: #a3aba4;
-  --folio-line: #39433d;
-  --folio-line-strong: #718077;
-  --folio-lime: #c8ea64;
-  --folio-lime-surface: #303c20;
-  --folio-lime-dark: #b8d957;
-  --folio-mint: #294638;
+  --folio-canvas: #101716;
+  --folio-paper: #192220;
+  --folio-paper-strong: #222e2b;
+  --folio-ink: #f2f7f5;
+  --folio-ink-soft: #d2dfdb;
+  --folio-muted: #b1c1bc;
+  --folio-faint: #a4b5af;
+  --folio-line: #303e3a;
+  --folio-line-strong: #748881;
+  --folio-lime: #83dcb7;
+  --folio-lime-surface: #203d33;
+  --folio-lime-dark: #88e2c0;
+  --folio-mint: #224438;
   --folio-apricot: #643f2c;
   --folio-lavender: #3d3859;
   --folio-sky: #294753;
   --folio-rose: #5c3735;
   --folio-danger: #f0a096;
   --folio-danger-surface: #402522;
-  --folio-viewer-surface: #171d19;
+  --folio-viewer-surface: #141c1a;
 }
 
 :root[data-folio-theme='light'] {

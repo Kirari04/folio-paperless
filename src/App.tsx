@@ -6,7 +6,7 @@ import {
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { LockKeyhole } from 'lucide-react-native';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createRef, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -27,6 +27,7 @@ import ScanScreen from '@/app/scan';
 import SettingsScreen from '@/app/settings';
 import TaskCenterScreen from '@/app/tasks';
 import TrashScreen from '@/app/trash';
+import { TabScrollContext } from '@/components/tab-scroll';
 import { BottomNav } from '@/components/bottom-nav';
 import { ExternalRoutingGateway } from '@/components/external-routing-gateway';
 import { FolioLogo } from '@/components/folio-logo';
@@ -76,6 +77,12 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 function TabNavigator() {
   const { lastTab } = useNavigationMotion();
   const { colorScheme } = useI18n();
+  const [scrollTargets] = useState(() => ({
+    '/': createRef<() => void>(),
+    '/documents': createRef<() => void>(),
+    '/inbox': createRef<() => void>(),
+    '/settings': createRef<() => void>(),
+  }));
   const [mountedTabSchemes, setMountedTabSchemes] = useState<Record<TabPath, 'light' | 'dark'>>({
     '/': colorScheme,
     '/documents': colorScheme,
@@ -112,13 +119,16 @@ function TabNavigator() {
             renderToHardwareTextureAndroid={active}
             shouldRasterizeIOS={active}
             style={[styles.tabScene, { zIndex: active ? 2 : 1 }]}>
-            <Screen key={`${pathname}:${mountedScheme}`} />
+            <TabScrollContext.Provider value={scrollTargets[pathname]}>
+              <Screen key={`${pathname}:${mountedScheme}`} />
+            </TabScrollContext.Provider>
           </View>
         );
       })}
       <BottomNav
         activePathname={lastTab as TabPath}
         onTabNavigate={prepareTabTheme}
+        onTabReselect={(pathname) => scrollTargets[pathname].current?.()}
       />
     </View>
   );

@@ -1,14 +1,17 @@
-import { Bookmark, ChevronLeft, CircleAlert, Copy, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react-native';
+import { Bookmark, CircleAlert, Copy, Pencil, RefreshCw, Trash2 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { librarySortLabel } from '@/components/library-sort-sheet';
+import { ScreenHeader } from '@/components/screen-header';
 import { SavedViewEditorSheet, type SavedViewPresentationEdit } from '@/components/saved-view-editor-sheet';
 import { MotionPressable as Pressable, hapticFeedback } from '@/components/motion';
 import { createThemedStyleSheet, fonts, maxContentWidth, palette, radii } from '@/constants/theme';
 import { useApp } from '@/context/app-context';
 import { useI18n } from '@/i18n';
 import { presentRuntimeError, presentRuntimeMessage } from '@/i18n/error-presentation';
+import { sortFromSavedView } from '@/lib/library-filters';
 import { hasUnsupportedSavedViewRules } from '@/lib/saved-view-controller';
 import { usePaperlessAdvanced } from '@/lib/use-paperless-advanced';
 import { useLocalSearchParams, useRouter } from '@/lib/router';
@@ -152,26 +155,14 @@ function SavedViewsScreen() {
 
   return (
     <SafeAreaView edges={['top']} style={styles.root}>
-      <View style={styles.header}>
-        <Pressable accessibilityLabel={t('savedViews.back')} onPress={() => router.back()} style={styles.iconButton}>
-          <ChevronLeft color={palette.ink} size={22} />
-        </Pressable>
-        <View style={styles.headerCopy}>
-          <Text style={styles.eyebrow}>PAPERLESS</Text>
-          <Text style={styles.title}>{t('savedViews.title')}</Text>
-        </View>
+      <ScreenHeader title={t('savedViews.title')} backLabel={t('savedViews.back')} onBack={router.back}>
         <Pressable accessibilityLabel={t('savedViews.refresh')} onPress={() => void reload()} style={styles.iconButton}>
           <RefreshCw color={palette.ink} size={18} />
         </Pressable>
-      </View>
+      </ScreenHeader>
       <ScrollView
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl onRefresh={() => void reload()} refreshing={loading} tintColor={palette.ink} />}>
-        <View style={styles.intro}>
-          <Bookmark color={palette.accentInk} size={24} />
-          <Text style={styles.introTitle}>{t('savedViews.introTitle')}</Text>
-          <Text style={styles.copy}>{t('savedViews.introCopy')}</Text>
-        </View>
         {!!error && !!views.length && (
           <View accessibilityLiveRegion="assertive" style={styles.errorBanner}>
             <CircleAlert color={palette.danger} size={17} />
@@ -187,8 +178,17 @@ function SavedViewsScreen() {
         ) : error && !views.length || advancedError ? (
           <StateCard icon={<CircleAlert color={palette.danger} size={25} />} title={t('savedViews.unavailable')} copy={error ?? presentRuntimeMessage(advancedError!)} />
         ) : !views.length ? (
-          <StateCard icon={<Plus color={palette.ink} size={25} />} title={t('savedViews.empty')} copy={t('savedViews.emptyCopy')} />
+          <View style={styles.empty}>
+            <Bookmark color={palette.limeDark} size={32} />
+            <Text style={styles.stateTitle}>{t('savedViews.empty')}</Text>
+            <Text style={styles.stateCopy}>{t('savedViews.emptyCopy')}</Text>
+            <Pressable accessibilityRole="button" onPress={() => router.navigate('/documents')} style={styles.openLibrary}>
+              <Text style={styles.openLibraryText}>{t('savedViews.openLibrary')}</Text>
+            </Pressable>
+          </View>
         ) : views.map((view) => {
+          const order = sortFromSavedView(view);
+          const sort = order ? librarySortLabel(t, order) : view.sortField || t('savedViews.defaultSort');
           const unknown = hasUnsupportedSavedViewRules(view.filterRules);
           const editable = view.userCanChange !== false && capabilities?.update.supported === true;
           return (
@@ -197,7 +197,11 @@ function SavedViewsScreen() {
                 <View style={styles.savedIcon}><Bookmark color={palette.ink} size={17} /></View>
                 <View style={styles.cardCopy}>
                   <Text numberOfLines={2} style={styles.cardTitle}>{view.name}</Text>
-                  <Text style={styles.meta}>{t('savedViews.meta', { count: formatNumber(view.filterRules.length), sort: view.sortField || t('savedViews.defaultSort') })}</Text>
+                  <Text style={styles.meta}>
+                    {view.filterRules.length === 1
+                      ? t('savedViews.metaOne', { sort })
+                      : t('savedViews.meta', { count: formatNumber(view.filterRules.length), sort })}
+                  </Text>
                 </View>
               </View>
               {unknown && (
@@ -259,33 +263,29 @@ function SmallAction({ danger, disabled, icon, label, onPress }: { danger?: bool
 
 const styles = createThemedStyleSheet({
   root: { flex: 1, backgroundColor: palette.canvas },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingVertical: 12 },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 16, backgroundColor: palette.paper },
-  headerCopy: { flex: 1 },
-  eyebrow: { color: palette.muted, fontFamily: fonts.sans, fontSize: 9, fontWeight: '900', letterSpacing: 1 },
-  title: { color: palette.ink, fontFamily: fonts.serif, fontSize: 29, fontWeight: '700' },
-  content: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', padding: 18, paddingBottom: 48, gap: 11 },
-  intro: { alignItems: 'flex-start', padding: 18, borderRadius: radii.lg, backgroundColor: palette.lime },
-  introTitle: { color: palette.accentInk, fontFamily: fonts.serif, fontSize: 23, fontWeight: '700', marginTop: 9 },
-  copy: { color: palette.accentInk, fontFamily: fonts.sans, fontSize: 12, lineHeight: 18, marginTop: 3 },
+  content: { width: '100%', maxWidth: maxContentWidth, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 10, paddingBottom: 48, gap: 11 },
   errorBanner: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 12, borderRadius: radii.md, backgroundColor: palette.dangerSurface },
-  errorBannerText: { flex: 1, color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 11, lineHeight: 16 },
+  errorBannerText: { flex: 1, color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 13, lineHeight: 16 },
+  empty: { alignItems: 'center', paddingVertical: 58, paddingHorizontal: 16, gap: 5 },
+  openLibrary: { minHeight: 48, paddingHorizontal: 20, marginTop: 12, borderRadius: radii.md, backgroundColor: palette.lime, justifyContent: 'center' },
+  openLibraryText: { color: palette.accentInk, fontSize: 15, fontWeight: '600' },
   state: { alignItems: 'center', padding: 28, borderRadius: radii.lg, backgroundColor: palette.paper },
-  stateTitle: { color: palette.ink, fontFamily: fonts.serif, fontSize: 21, fontWeight: '700', marginTop: 10 },
-  stateCopy: { maxWidth: 340, color: palette.muted, fontFamily: fonts.sans, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 4 },
+  stateTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 21, fontWeight: '700', marginTop: 10 },
+  stateCopy: { maxWidth: 340, color: palette.muted, fontFamily: fonts.sans, fontSize: 13, lineHeight: 18, textAlign: 'center', marginTop: 4 },
   card: { padding: 15, borderRadius: radii.lg, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.paper },
   cardFocused: { borderWidth: 2, borderColor: palette.limeDark, backgroundColor: palette.mint },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: 11 },
   savedIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: palette.mint },
   cardCopy: { flex: 1, minWidth: 0 },
-  cardTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 14, fontWeight: '900' },
-  meta: { color: palette.muted, fontFamily: fonts.sans, fontSize: 10, marginTop: 3 },
+  cardTitle: { color: palette.ink, fontFamily: fonts.sans, fontSize: 14, fontWeight: '600' },
+  meta: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, marginTop: 3 },
   ruleWarning: { flexDirection: 'row', alignItems: 'flex-start', gap: 7, padding: 10, borderRadius: radii.sm, backgroundColor: palette.dangerSurface, marginTop: 11 },
-  ruleWarningText: { flex: 1, color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 10, lineHeight: 15 },
-  readOnly: { color: palette.muted, fontFamily: fonts.sans, fontSize: 10, fontWeight: '800', marginTop: 9 },
+  ruleWarningText: { flex: 1, color: palette.inkSoft, fontFamily: fonts.sans, fontSize: 13, lineHeight: 15 },
+  readOnly: { color: palette.muted, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600', marginTop: 9 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 11 },
   action: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 11, borderRadius: radii.sm, backgroundColor: palette.paperStrong },
-  actionText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 10, fontWeight: '900' },
+  actionText: { color: palette.ink, fontFamily: fonts.sans, fontSize: 13, fontWeight: '600' },
   dangerText: { color: palette.danger },
   disabled: { opacity: 0.4 },
 });
