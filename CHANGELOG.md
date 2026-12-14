@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/Kirari04/folio-paperless/compare/v0.4.0...v0.5.0) (2026-12-14)
+
+
+### Features
+
+* **ui:** redesign Folio navigation, document review, scanning and uploads ([#67](https://github.com/Kirari04/folio-paperless/issues/67)) ([361c875](https://github.com/Kirari04/folio-paperless/commit/361c8752ee81ca029655d95e2484fa81dc10d24c))
+
 ## [0.4.0](https://github.com/Kirari04/folio-paperless/compare/v0.3.5...v0.4.0) (2026-12-13)
 
 
